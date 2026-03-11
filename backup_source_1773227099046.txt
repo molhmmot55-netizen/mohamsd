@@ -1,0 +1,2895 @@
+BOT SOURCE CODE BACKUP — 2026-03-11T11:04:59.042Z
+════════════════════════════════════════════════════════════
+
+════════════════════════════════════════════════════════════
+FILE: server/bot.ts
+════════════════════════════════════════════════════════════
+
+// @ts-nocheck
+import TelegramBot from "node-telegram-bot-api";
+import { storage } from "./storage";
+import crypto from "crypto";
+
+export function setupBot() {
+  // Keep-alive ping
+  setInterval(() => {
+    fetch("http://localhost:" + (process.env.PORT || "5000") + "/api/health").catch(() => {});
+  }, 5 * 60 * 1000);
+
+  const token = process.env.TELEGRAM_BOT_TOKEN || "8455374985:AAFHi2LShgHxWIQtdz8W3SYEonG7HISleF8";
+  if (!token) {
+    console.log("❌ No TELEGRAM_BOT_TOKEN found. Bot is disabled.");
+    return;
+  }
+
+  console.log("🤖 Initializing Telegram Bot...");
+
+  process.on("uncaughtException", (err) => {
+    console.error("❌ Uncaught Exception:", err.message);
+  });
+  process.on("unhandledRejection", (err: any) => {
+    console.error("❌ Unhandled Rejection:", err?.message || err);
+  });
+
+  const bot = new TelegramBot(token, {
+    polling: {
+      autoStart: true,
+      params: { timeout: 10 },
+      interval: 100,
+    },
+  });
+
+  const OWNER_ID = "7606499525";
+  let BOT_USERNAME = (process.env.BOT_USERNAME || "").replace("@", "");
+  let OWNER_USERNAME = "";
+  const SCREENSHOT_CHANNEL = process.env.SCREENSHOT_CHANNEL || "@proofsnetfliz";
+
+  // Load game state from file
+  let isGameEnabled = false;
+  const loadGameState = () => {
+    try {
+      const fs = require("fs");
+      const configPath = ".data/config.json";
+      if (fs.existsSync(configPath)) {
+        const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+        isGameEnabled = config.isGameEnabled === true;
+      }
+    } catch (err: any) {
+      console.log("Could not load config, starting with games disabled");
+    }
+  };
+
+  const saveGameState = () => {
+    try {
+      const fs = require("fs");
+      const dir = ".data";
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(dir + "/config.json", JSON.stringify({ isGameEnabled }, null, 2));
+    } catch (err: any) {
+      console.error("Failed to save game state:", err.message);
+    }
+  };
+
+  loadGameState();
+
+  // Auto-fetch bot username
+  bot.getMe().then(me => {
+    BOT_USERNAME = me.username || BOT_USERNAME;
+    console.log(`✅ Bot username: @${BOT_USERNAME}`);
+  }).catch(() => {
+    console.log("⚠️ Could not fetch bot username");
+  });
+
+  const CHANNELS = [
+    "https://t.me/animatrix2026",
+    "https://t.me/+esAvaRd-9npjYzFk",
+    "https://t.me/netflixhivea",
+    "https://t.me/proofsnetfliz",
+  ];
+
+  // Fetch owner username
+  if (OWNER_ID) {
+    bot.getChat(OWNER_ID).then(chat => {
+      OWNER_USERNAME = (chat as any).username || "";
+      console.log(`✅ Owner username: @${OWNER_USERNAME}`);
+    }).catch(() => {
+      console.log("⚠️ Could not fetch owner username");
+    });
+  }
+
+  console.log(`📢 Screenshot Channel: ${SCREENSHOT_CHANNEL || "Not set"}`);
+
+  // Auto source backup
+  async function sendSourceBackupToOwner() {
+    if (!OWNER_ID) return;
+    const fs = await import("fs");
+    const pathMod = await import("path");
+
+    const sourceFiles = [
+      "server/bot.ts",
+      "server/storage.ts",
+      "server/routes.ts",
+      "server/index.ts",
+    ];
+
+    let fileContent = `BOT SOURCE CODE BACKUP — ${new Date().toISOString()}\n${"═".repeat(60)}\n\n`;
+
+    for (const filePath of sourceFiles) {
+      const fullPath = pathMod.join(process.cwd(), filePath);
+      if (fs.existsSync(fullPath)) {
+        const content = fs.readFileSync(fullPath, "utf-8");
+        fileContent += `${"═".repeat(60)}\n`;
+        fileContent += `FILE: ${filePath}\n`;
+        fileContent += `${"═".repeat(60)}\n\n`;
+        fileContent += content;
+        fileContent += `\n\n`;
+      }
+    }
+
+    const tmpFile = pathMod.join("/tmp", `backup_source_${Date.now()}.txt`);
+    fs.writeFileSync(tmpFile, fileContent, "utf-8");
+
+    try {
+      await bot.sendDocument(OWNER_ID, tmpFile, {
+        caption: `📂 Auto Backup\n📅 ${new Date().toLocaleString()}\n📄 Files: ${sourceFiles.length}`,
+        parse_mode: "HTML",
+      });
+      console.log("✅ Auto backup sent to owner");
+    } catch (err) {
+      console.error("❌ Failed to send auto backup:", err);
+    }
+
+    try { fs.unlinkSync(tmpFile); } catch {}
+  }
+
+  async function sendDataBackupToOwner() {
+    if (!OWNER_ID) return;
+    try {
+      const fs = await import("fs");
+      const pathMod = await import("path");
+
+      const dataDir = pathMod.join(process.cwd(), ".data");
+      if (!fs.existsSync(dataDir)) return;
+
+      const tmpFile = pathMod.join("/tmp", `unified_backup_${Date.now()}.json`);
+
+      const files = fs.readdirSync(dataDir);
+      const unifiedBackup: any = { timestamp: new Date().toISOString(), version: "1.0", data: {} };
+
+      for (const file of files) {
+        if (file.endsWith(".json")) {
+          const content = fs.readFileSync(pathMod.join(dataDir, file), "utf-8");
+          try { unifiedBackup.data[file] = JSON.parse(content); } catch (e) {}
+        }
+      }
+
+      fs.writeFileSync(tmpFile, JSON.stringify(unifiedBackup, null, 2), "utf-8");
+
+      await bot.sendDocument(OWNER_ID, tmpFile, {
+        caption: `📦✨⚡🔐\n💾 Data Backup\n📅 ${new Date().toLocaleString()}\n👥 All data saved`,
+        parse_mode: "HTML",
+      });
+
+      try { fs.unlinkSync(tmpFile); } catch {}
+
+      // Readable users backup
+      const allUsers = await storage.getAllUsers();
+      if (allUsers.length > 0) {
+        let textContent = "👤 Users & Points Backup\n" + "═".repeat(40) + "\n\n";
+        let totalPoints = 0;
+        allUsers.forEach((u: any) => {
+          textContent += `ID: ${u.telegramId} | User: @${u.username || "none"} | Points: ${u.points || 0} | Game Points: ${u.gamePoints || 0}\n`;
+          totalPoints += (u.points || 0);
+        });
+        textContent += `\n\n📊 Total Users: ${allUsers.length}\n💰 Total Points: ${totalPoints}\n`;
+
+        const txtFile = pathMod.join("/tmp", `users_points_${Date.now()}.txt`);
+        fs.writeFileSync(txtFile, textContent, "utf-8");
+
+        await bot.sendDocument(OWNER_ID, txtFile, {
+          caption: `📊 <b>Users & Points Summary</b>\n📅 ${new Date().toLocaleString()}`,
+          parse_mode: "HTML",
+        });
+
+        try { fs.unlinkSync(txtFile); } catch {}
+      }
+    } catch (err) {
+      console.error("❌ Failed to send data backup:", err);
+    }
+  }
+
+  // Hourly auto backups
+  setInterval(() => { sendSourceBackupToOwner(); }, 60 * 60 * 1000);
+  setInterval(() => { sendDataBackupToOwner(); }, 60 * 60 * 1000);
+
+  // First backup on startup
+  setTimeout(() => { sendSourceBackupToOwner(); }, 10000);
+  setTimeout(() => { sendDataBackupToOwner(); }, 15000);
+
+  console.log(`📢 Channels to check: ${CHANNELS.length}`);
+  CHANNELS.forEach((ch, i) => console.log(`  Channel ${i + 1}: ${ch}`));
+
+  function esc(text: string): string {
+    if (!text) return "";
+    return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function formatDeliveryMessage(code: string, itemName: string): string {
+    const parts = code.split("|");
+    const ownerTag = OWNER_USERNAME ? `@${OWNER_USERNAME}` : "the admin";
+
+    if (parts.length >= 2) {
+      const [email, password, country, plan] = parts.map(p => p.trim());
+      let msg = `🛒 Order Successfully Completed..\n\n`;
+      msg += `📧 Email: ${esc(email)}\n`;
+      msg += `🔐 Password: ${esc(password)}\n`;
+      if (country) msg += `🗺 Country: ${esc(country)}\n`;
+      if (plan) msg += `🎫 Plan: ${esc(plan)}\n`;
+      msg += `\nLogin and send screenshot to ${ownerTag}`;
+      return msg;
+    }
+
+    return `🛒 Order Successfully Completed..\n\n📦 Your Account:\n${esc(code)}\n\nSend screenshot to ${ownerTag}`;
+  }
+
+  // HELPERS
+  async function isMember(channelId: string, userId: number): Promise<boolean> {
+    try {
+      if (channelId.includes("/+")) return true;
+      let chatId = channelId.trim();
+      if (chatId.startsWith("https://t.me/")) {
+        const m = chatId.match(/t\.me\/([^+/][^/]*)/);
+        if (m) chatId = "@" + m[1];
+      } else if (chatId.startsWith("t.me/")) {
+        const m = chatId.match(/t\.me\/([^+/][^/]*)/);
+        if (m) chatId = "@" + m[1];
+      } else if (!chatId.startsWith("@") && !chatId.startsWith("-")) {
+        chatId = "@" + chatId;
+      }
+      const member = await bot.getChatMember(chatId, userId);
+      return ["creator", "administrator", "member"].includes(member.status);
+    } catch (err: any) {
+      console.error(`Membership check failed for ${channelId}:`, err.message);
+      return true; // Bypass if bot is not admin
+    }
+  }
+
+  async function checkAllChannels(userId: number): Promise<boolean> {
+    for (const ch of CHANNELS) {
+      if (!await isMember(ch, userId)) return false;
+    }
+    return true;
+  }
+
+  async function isAdminOrOwner(telegramId: string | number): Promise<boolean> {
+    const tid = String(telegramId);
+    if (tid === OWNER_ID) return true;
+    return await storage.isAdmin(tid);
+  }
+
+  function getChannelUrl(ch: string): string {
+    ch = ch.trim();
+    if (ch.startsWith("https://") || ch.startsWith("http://")) return ch;
+    if (ch.startsWith("t.me/")) return "https://" + ch;
+    if (ch.startsWith("@")) return `https://t.me/${ch.slice(1)}`;
+    return `https://t.me/${ch}`;
+  }
+
+  function joinChannelsMsg(): { text: string; opts: TelegramBot.SendMessageOptions } {
+    const text =
+      `🌟 Welcome to Our Premium Bot!\n` +
+      `${"─".repeat(30)}\n\n` +
+      `⚠️ You must join ALL channels below to use this bot:\n\n` +
+      CHANNELS.map((_, i) => `┣➡ Channel ${i + 1}`).join("\n") +
+      `\n\n${"─".repeat(30)}\n` +
+      `✅ After joining ALL channels, tap CHECK below.`;
+    const buttons: TelegramBot.InlineKeyboardButton[][] = CHANNELS.map((c, i) => [
+      { text: `📢 Channel ${i + 1}`, url: getChannelUrl(c) },
+    ]);
+    buttons.push([{ text: "✅ CHECK ✅", callback_data: "check_sub" }]);
+    return { text, opts: { parse_mode: "HTML", reply_markup: { inline_keyboard: buttons } } };
+  }
+
+  function userMenu(isAdmin = false): TelegramBot.SendMessageOptions {
+    const keyboard: TelegramBot.KeyboardButton[][] = [
+      [{ text: "💰 Balance" }, { text: "👥 Referral" }],
+      [{ text: "🎟️ Redeem Code" }, { text: "💲 Withdraw" }],
+      [{ text: "🎮 Games 🎮" }, { text: "📊 Statistics" }],
+      [{ text: "🏆 Top Referrals" }, { text: "⭐ Rate Us" }],
+      [{ text: "📞 Support" }],
+    ];
+    if (isAdmin) keyboard.push([{ text: "🔐 Admin Panel" }]);
+    return {
+      parse_mode: "HTML",
+      reply_markup: { keyboard, resize_keyboard: true, one_time_keyboard: false },
+    };
+  }
+
+  function adminMenu(): TelegramBot.SendMessageOptions {
+    return {
+      parse_mode: "HTML",
+      reply_markup: {
+        keyboard: [
+          [{ text: "👥 Users" }, { text: "🛍️ Items" }],
+          [{ text: "➕ Add Points" }, { text: "➖ Remove Points" }],
+          [{ text: "🚫 Ban User" }, { text: "✅ Unban User" }],
+          [{ text: "📦 Add Stock" }, { text: "🗑 Delete Stock" }],
+          [{ text: "🎟️ Redeem Codes" }, { text: "📊 Bot Stats" }],
+          [{ text: "📈 Advanced Stats" }],
+          [{ text: "👑 Admins" }, { text: "📢 Broadcast" }],
+          [{ text: "🎮 Game Control" }, { text: "💾 Backup" }],
+          [{ text: "📖 Admin Help" }],
+          [{ text: "🔙 User Menu" }],
+        ],
+        resize_keyboard: true,
+      },
+    };
+  }
+
+  // State maps
+  const pending: Record<number, { action: string; data?: any }> = {};
+  const ratingPending: Record<number, { rating: number; feedback?: string }> = {};
+  const waitingScreenshot: Record<number, { itemName: string; username: string; itemId?: string }> = {};
+  const startCache: Record<number, string | null> = {};
+
+  // Rate limiting
+  const rateLimit = new Map<number, number>();
+  const spamWarnings = new Map<number, number>();
+  const tempBans = new Map<number, number>();
+
+  // GAME FUNCTION
+  async function playGameAdv(chatId: number, userId: number, gameType: string, betAmount: number) {
+    try {
+      const user = await storage.getUserByTelegramId(String(userId));
+      if (!user) return bot.sendMessage(chatId, "Please use /start first.");
+
+      if (((user.points || 0) + (user.gamePoints || 0)) < betAmount) {
+        return bot.sendMessage(chatId,
+          `❌ Insufficient Points!\n\n` +
+          `You need at least ${betAmount} points to play.\n` +
+          `💰 General Points: ${user.points || 0}\n🎮 Game Points: ${user.gamePoints || 0}\n\n` +
+          `Invite friends to earn more points!`,
+          { parse_mode: "HTML" }
+        );
+      }
+
+      let remaining = betAmount;
+      if ((user.gamePoints || 0) >= remaining) {
+        await storage.deductGamePoints(user.id, remaining);
+      } else {
+        const gp = user.gamePoints || 0;
+        const p = remaining - gp;
+        if (gp > 0) await storage.deductGamePoints(user.id, gp);
+        if (p > 0) await storage.deductPoints(user.id, p);
+      }
+
+      let winChance = 0.40;
+      let winMultiplier = 2;
+
+      if (betAmount === 3) {
+        winChance = 0.35;
+        winMultiplier = 2;
+      } else if (betAmount === 5) {
+        winChance = 0.30;
+        winMultiplier = 2.4;
+      }
+
+      const winAmount = Math.floor(betAmount * winMultiplier);
+      const won = Math.random() < winChance;
+
+      let gameVisual = "";
+      if (gameType === "rps") {
+        const rpsChoices = ["Rock 🪨", "Paper 📄", "Scissors ✂️"];
+        const botChoice = rpsChoices[Math.floor(Math.random() * rpsChoices.length)];
+        const userChoice = rpsChoices[Math.floor(Math.random() * rpsChoices.length)];
+        gameVisual = won
+          ? `You chose ${userChoice}, Bot chose ${botChoice}.\n🎉 You won!`
+          : `You chose ${userChoice}, Bot chose ${botChoice}.\n😢 You lost.`;
+      } else if (gameType === "penalty") {
+        gameVisual = won ? "⚽ 🥅 Goal!!! You scored!" : "⚽ 👐 Saved! The goalkeeper caught it.";
+      } else if (gameType === "dice") {
+        gameVisual = won ? "🎲 You rolled a 6!" : "🎲 You rolled a 2.";
+      } else if (gameType === "coin") {
+        gameVisual = won ? "🪙 Coin landed on Heads!" : "🪙 Coin landed on Tails.";
+      } else {
+        gameVisual = won ? "🎰 [ 7 | 7 | 7 ] Jackpot!" : "🎰 [ 🔔 | 🍒 | 7 ] No match.";
+      }
+
+      let resultMsg = "";
+      if (won) {
+        await storage.addGamePoints(user.id, winAmount);
+        const updatedUser = await storage.getUserByTelegramId(String(userId));
+        resultMsg =
+          `🎮 🎉 YOU WON! 🎉\n${"─".repeat(30)}\n\n` +
+          `${gameVisual}\n\n` +
+          `💰 Bet: ${betAmount} pts/gpts\n` +
+          `🏆 Prize: ${winAmount} game points\n` +
+          `💳 New Game Points Balance: ${updatedUser?.gamePoints || 0} game points\n\n` +
+          `✨ Congratulations!`;
+      } else {
+        const updatedUser = await storage.getUserByTelegramId(String(userId));
+        resultMsg =
+          `🎮 😢 YOU LOST! 😢\n${"─".repeat(30)}\n\n` +
+          `${gameVisual}\n\n` +
+          `💰 Bet: ${betAmount} pts/gpts\n` +
+          `💳 Remaining Game Points: ${updatedUser?.gamePoints || 0} game points\n\n` +
+          `🍀 Try again!`;
+      }
+
+      await bot.sendMessage(chatId, resultMsg, {
+        parse_mode: "HTML",
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: "🔄 Play Again", callback_data: `play:${gameType}:${betAmount}` }],
+            [{ text: "🔙 Back to Games", callback_data: "game_back" }],
+          ],
+        },
+      });
+
+      const gameNotif =
+        `🎮 Game Played! (${gameType})\n${"─".repeat(30)}\n\n` +
+        `👤 User: @${esc(user.username)}\n` +
+        `🆔 ID: ${userId}\n` +
+        `🎯 Result: ${won ? "WON 🎉" : "LOST 😢"}\n` +
+        `💰 Bet: ${betAmount} points\n` +
+        `🏆 ${won ? `Prize: +${winAmount} points` : `Lost: -${betAmount} points`}\n` +
+        `📅 ${new Date().toLocaleString()}`;
+
+      if (OWNER_ID) {
+        try { await bot.sendMessage(OWNER_ID, gameNotif, { parse_mode: "HTML" }); } catch {}
+      }
+    } catch (err: any) {
+      console.error("Game error:", err.message);
+    }
+  }
+
+  // PURCHASE HANDLER
+  async function handlePurchase(chatId: number, tgUserId: number, user: any, item: any, claimedCode: any) {
+    try {
+      await bot.sendMessage(chatId, formatDeliveryMessage(claimedCode.code, item.name), {
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+      });
+
+      // Set user as waiting for screenshot (purchase proof only)
+      waitingScreenshot[tgUserId] = { itemName: item.name, username: user.username, itemId: item.id };
+
+      await bot.sendMessage(chatId,
+        `📸 IMPORTANT — Screenshot Required!\n` +
+        `${"─".repeat(30)}\n\n` +
+        `⚠️ You MUST send a screenshot after logging in to prove the account is working.\n\n` +
+        `📌 Steps:\n` +
+        `1️⃣ Login with the credentials above\n` +
+        `2️⃣ Take a screenshot of the home screen\n` +
+        `3️⃣ Send the screenshot here\n\n` +
+        `❗ Failure to send a screenshot may result in account issues.`,
+        { parse_mode: "HTML" }
+      );
+
+      const purchaseNotif =
+        `🛍️ New Purchase!\n\n` +
+        `👤 User: @${esc(user.username)}\n` +
+        `🎁 Item: ${esc(item.name)}\n` +
+        `💰 Points spent: ${item.price}\n` +
+        `💳 Remaining balance: ${(user.points || 0) - item.price}`;
+
+      if (OWNER_ID) {
+        try { await bot.sendMessage(OWNER_ID, purchaseNotif, { parse_mode: "HTML" }); } catch (err) {
+          console.error("Failed to send to owner:", err);
+        }
+      }
+
+      // Send purchase notification to channel (NOT the screenshot — that comes later when user sends it)
+      if (SCREENSHOT_CHANNEL && SCREENSHOT_CHANNEL.trim() !== "") {
+        try {
+          await bot.sendMessage(SCREENSHOT_CHANNEL, purchaseNotif, { parse_mode: "HTML" });
+          console.log(`✅ Purchase notification sent to channel: ${SCREENSHOT_CHANNEL}`);
+        } catch (err: any) {
+          console.error(`❌ Failed to send to channel ${SCREENSHOT_CHANNEL}:`, err.message);
+        }
+      }
+    } catch (err: any) {
+      console.error("Error in handlePurchase:", err.message);
+    }
+  }
+
+  // USER CREATION
+  async function getOrCreateUser(
+    tgId: string,
+    chatId: string,
+    username: string,
+    startParam?: string | null
+  ): Promise<{ user: any; isNew: boolean; referrerId?: number; referrerChatId?: string | null; referrerUsername?: string }> {
+    let user = await storage.getUserByTelegramId(tgId);
+    if (!user) user = await storage.getUserByUsername(username);
+
+    if (!user) {
+      let referredById: number | undefined;
+      let referrerChatId: string | null | undefined;
+      let referrerUsername: string | undefined;
+
+      if (startParam?.startsWith("ref_")) {
+        const referrer = await storage.getUserByReferralCode(startParam.replace("ref_", ""));
+        if (referrer) {
+          referredById = referrer.id as any;
+          referrerChatId = referrer.chatId;
+          referrerUsername = referrer.username;
+          await storage.addPoints(referrer.id, 1);
+        }
+      }
+
+      const referralCode = crypto.randomBytes(4).toString("hex");
+      const createData: any = { username, referralCode, telegramId: tgId, chatId };
+      if (referredById) createData.referredBy = referredById;
+      user = await storage.createUser(createData);
+      return { user, isNew: true, referrerId: referredById, referrerChatId, referrerUsername };
+    } else {
+      await storage.updateUserChatAndTelegramId(user.id, chatId, tgId);
+      return { user, isNew: false };
+    }
+  }
+
+  async function sendWelcome(chatId: number | string, user: any, tgUserId?: number) {
+    const referrals = await storage.getReferredUsers(user.id);
+    const link = `https://t.me/${BOT_USERNAME}?start=ref_${user.referralCode}`;
+    const adminAccess = await isAdminOrOwner(tgUserId ?? user.telegramId ?? "");
+    await bot.sendMessage(
+      chatId,
+      `💰 Invite Users & Earn 1 POINT per referral!\n\n` +
+        `🔗 Your Link:\n${link}\n\n` +
+        `🎯 You Invited: ${referrals.length} Users\n\n` +
+        `Share with friends and earn points when they join!`,
+      { ...userMenu(adminAccess), parse_mode: "HTML" }
+    );
+  }
+
+  async function notifyOwner(message: string) {
+    if (!OWNER_ID) return;
+    try { await bot.sendMessage(OWNER_ID, message, { parse_mode: "HTML" }); } catch {}
+  }
+
+  async function notifyUser(chatId: string | null | undefined, message: string) {
+    if (!chatId) return;
+    try { await bot.sendMessage(chatId, message, { parse_mode: "HTML" }); } catch {}
+  }
+
+  // /start
+  bot.onText(/\/start(?:\s+(.+))?/, async (msg, match) => {
+    try {
+      const chatId = msg.chat.id;
+      const tgUserId = msg.from!.id;
+      const tgUsername = msg.from!.username || msg.from!.first_name || `user_${tgUserId}`;
+      const startParam = match?.[1] || null;
+      startCache[tgUserId] = startParam;
+
+      if (CHANNELS.length > 0 && !await checkAllChannels(tgUserId)) {
+        const { text, opts } = joinChannelsMsg();
+        return bot.sendMessage(chatId, text, opts);
+      }
+
+      const { user, isNew, referrerId, referrerChatId, referrerUsername } =
+        await getOrCreateUser(String(tgUserId), String(chatId), tgUsername, startParam);
+
+      if (user.isBanned) {
+        return bot.sendMessage(chatId, `⛔ You are banned.\nReason: ${user.bannedReason || "No reason given."}`);
+      }
+
+      if (isNew) {
+        if (referrerId && referrerUsername) {
+          await notifyOwner(
+            `🆕 New User Joined!\n` +
+            `👤 New: @${esc(tgUsername)}\n` +
+            `🆔 ID: ${tgUserId}\n\n` +
+            `🔗 Referral Info:\n` +
+            `👤 Referred by: @${esc(referrerUsername)}\n` +
+            `💰 +1 point added to @${esc(referrerUsername)}`
+          );
+        } else {
+          await notifyOwner(`🆕 New User Joined!\n👤 @${esc(tgUsername)}\n🆔 ID: ${tgUserId}\n🔗 No referral`);
+        }
+        if (referrerId && referrerChatId) {
+          await notifyUser(referrerChatId, `🎉 You earned 1 point!\n👤 @${esc(tgUsername)} just joined using your referral link!\n💰 +1 point added to your balance.`);
+        }
+      } else {
+        await notifyOwner(`▶️ User started bot\n👤 @${esc(tgUsername)}\n🆔 ID: ${tgUserId}\n💰 Points: ${user.points}`);
+      }
+
+      await sendWelcome(chatId, user, tgUserId);
+    } catch (err: any) {
+      console.error("Error in /start:", err.message);
+    }
+  });
+
+  // /support
+  bot.onText(/\/support/, async (msg) => {
+    const chatId = msg.chat.id;
+    const tgUserId = msg.from!.id;
+    pending[tgUserId] = { action: "support_ticket" };
+    bot.sendMessage(chatId,
+      "📞 Customer Support\n\nPlease type your complaint, inquiry, or suggestion. We will reply directly here.\n\nOr type /cancel to return.",
+      { parse_mode: "HTML" }
+    );
+  });
+
+  // /cancel
+  bot.onText(/\/cancel/, async (msg) => {
+    const chatId = msg.chat.id;
+    const tgUserId = msg.from!.id;
+    if (pending[tgUserId]) {
+      delete pending[tgUserId];
+      bot.sendMessage(chatId, "❌ Action cancelled.", userMenu());
+    }
+  });
+
+  // Admin commands
+  bot.onText(/\/admin/, async (msg) => {
+    try {
+      const chatId = msg.chat.id;
+      const tgUserId = msg.from!.id;
+      if (!await isAdminOrOwner(tgUserId)) return bot.sendMessage(chatId, "⛔ Access denied.");
+      return bot.sendMessage(chatId, "👑 Admin Panel\n\nChoose an option:", adminMenu());
+    } catch (err: any) { console.error("Command error:", err.message); }
+  });
+
+  bot.onText(/\/addadmin (.+)/, async (msg, match) => {
+    try {
+      const chatId = msg.chat.id;
+      if (String(msg.from!.id) !== OWNER_ID) return bot.sendMessage(chatId, "⛔ Owner only.");
+      const tid = match![1].trim();
+      await storage.addAdmin(tid);
+      bot.sendMessage(chatId, `✅ Admin added! Telegram ID: ${tid}`, adminMenu());
+    } catch (err: any) { console.error("Command error:", err.message); }
+  });
+
+  bot.onText(/\/removeadmin (.+)/, async (msg, match) => {
+    try {
+      const chatId = msg.chat.id;
+      if (String(msg.from!.id) !== OWNER_ID) return bot.sendMessage(chatId, "⛔ Owner only.");
+      const tid = match![1].trim();
+      await storage.removeAdmin(tid);
+      bot.sendMessage(chatId, `✅ Admin removed! Telegram ID: ${tid}`, adminMenu());
+    } catch (err: any) { console.error("Command error:", err.message); }
+  });
+
+  bot.onText(/\/additem(?:\s+(.+))?/, async (msg, match) => {
+    try {
+      const chatId = msg.chat.id;
+      if (!await isAdminOrOwner(msg.from!.id)) return bot.sendMessage(chatId, "⛔ Admin only.");
+      const args = match?.[1]?.trim();
+      if (!args) {
+        return bot.sendMessage(chatId,
+          `📝 Add Item — Format:\n\n/additem Name|Price|Description\n\nExamples:\n/additem Netflix|3|Netflix Premium Account\n/additem Spotify|2|Spotify Premium`,
+          { parse_mode: "HTML" }
+        );
+      }
+      const parts = args.split("|").map(p => p.trim());
+      if (parts.length < 2) return bot.sendMessage(chatId, "Format: /additem Name|Price|Description");
+      const [name, priceStr, description] = parts;
+      const price = parseInt(priceStr);
+      if (isNaN(price) || price <= 0) return bot.sendMessage(chatId, "❌ Price must be a positive number.");
+      const item = await storage.createItem({ name, price, description: description || undefined, stock: 0 });
+      bot.sendMessage(chatId, `✅ Item added!\n🔹 [ID:${item.id}] ${item.name} — ${item.price} pts\n${item.description || ""}`, { parse_mode: "HTML", ...adminMenu() });
+    } catch (err: any) { console.error("Command error:", err.message); }
+  });
+
+  bot.onText(/\/(?:deleteitem|delitem) (\S+)/, async (msg, match) => {
+    try {
+      const chatId = msg.chat.id;
+      if (!await isAdminOrOwner(msg.from!.id)) return bot.sendMessage(chatId, "⛔ Admin only.");
+      const itemId = match![1];
+      const item = await storage.getItem(itemId);
+      if (!item) return bot.sendMessage(chatId, "Item not found.");
+      await storage.deleteItem(itemId);
+      bot.sendMessage(chatId, `✅ Deleted: ${item.name}`, adminMenu());
+    } catch (err: any) { console.error("Command error:", err.message); }
+  });
+
+  bot.onText(/\/buy_(\S+)/, async (msg, match) => {
+    try {
+      const chatId = msg.chat.id;
+      const tgUserId = msg.from!.id;
+      const tgUsername = msg.from!.username || msg.from!.first_name || `user_${tgUserId}`;
+
+      if (CHANNELS.length > 0 && !await checkAllChannels(tgUserId)) {
+        const { text, opts } = joinChannelsMsg();
+        return bot.sendMessage(chatId, text, opts);
+      }
+
+      const user = await storage.getUserByTelegramId(String(tgUserId)) ||
+        await storage.getUserByUsername(tgUsername);
+      if (!user) return bot.sendMessage(chatId, "Please use /start first.");
+      if (user.isBanned) return bot.sendMessage(chatId, "⛔ You are banned.");
+
+      const itemId = match![1];
+      const item = await storage.getItem(itemId);
+      if (!item) return bot.sendMessage(chatId, "❌ Item not found.");
+
+      const availableCode = await storage.getAvailableCode(itemId);
+      if (!availableCode) return bot.sendMessage(chatId, "❌ This item is out of stock.");
+
+      if (user.points < item.price) {
+        return bot.sendMessage(chatId, `❌ Insufficient Points\nYou need: ${item.price}\nYou have: ${user.points}`, { parse_mode: "HTML" });
+      }
+
+      const claimedCode = await storage.claimCode(availableCode.id, user.id);
+      await storage.deductPoints(user.id, item.price);
+
+      const remaining = await storage.getAvailableCodeCount(itemId);
+      await storage.updateItem(itemId, { stock: remaining });
+
+      if (remaining > 0 && remaining <= 3) {
+        await notifyOwner(`⚠️ Low Stock Alert!\n\n🎁 Item: ${esc(item.name)}\n📦 Remaining: ${remaining} code(s)\n\n🔴 Add more stock soon!`);
+      } else if (remaining === 0) {
+        await notifyOwner(`🚨 OUT OF STOCK!\n\n🎁 Item: ${esc(item.name)}\n📦 Remaining: 0`);
+      }
+
+      await storage.createPurchase(user.id, itemId, claimedCode.code);
+      await handlePurchase(chatId, tgUserId, user, item, claimedCode);
+    } catch (err: any) { console.error("Command error:", err.message); }
+  });
+
+  bot.onText(/\/ban (.+)/, async (msg, match) => {
+    try {
+      const chatId = msg.chat.id;
+      if (!await isAdminOrOwner(msg.from!.id)) return bot.sendMessage(chatId, "⛔ Admin only.");
+      const parts = match![1].split("|");
+      const uname = parts[0].trim().replace("@", "");
+      const reason = parts[1]?.trim() || "No reason";
+      const target = await storage.getUserByUsername(uname);
+      if (!target) return bot.sendMessage(chatId, "User not found.");
+      await storage.banUser(target.id, reason);
+      bot.sendMessage(chatId, `🚫 Banned @${target.username}\nReason: ${reason}`, adminMenu());
+    } catch (err: any) { console.error("Command error:", err.message); }
+  });
+
+  bot.onText(/\/unban (.+)/, async (msg, match) => {
+    try {
+      const chatId = msg.chat.id;
+      if (!await isAdminOrOwner(msg.from!.id)) return bot.sendMessage(chatId, "⛔ Admin only.");
+      const uname = match![1].trim().replace("@", "");
+      const target = await storage.getUserByUsername(uname);
+      if (!target) return bot.sendMessage(chatId, "User not found.");
+      await storage.unbanUser(target.id);
+      bot.sendMessage(chatId, `✅ Unbanned @${target.username}`, adminMenu());
+    } catch (err: any) { console.error("Command error:", err.message); }
+  });
+
+  bot.onText(/\/setpoints (.+)/, async (msg, match) => {
+    try {
+      const chatId = msg.chat.id;
+      if (!await isAdminOrOwner(msg.from!.id)) return bot.sendMessage(chatId, "⛔ Admin only.");
+      const parts = match![1].split(" ");
+      if (parts.length < 2) return bot.sendMessage(chatId, "Usage: /setpoints @username amount");
+      const [uname, amtStr] = parts;
+      const amt = parseInt(amtStr);
+      if (isNaN(amt)) return bot.sendMessage(chatId, "Amount must be a number.");
+      const target = await storage.getUserByUsername(uname.replace("@", ""));
+      if (!target) return bot.sendMessage(chatId, "User not found.");
+      await storage.deductPoints(target.id, target.points);
+      await storage.addPoints(target.id, amt);
+      bot.sendMessage(chatId, `✅ Set @${target.username}'s points to ${amt}`, adminMenu());
+    } catch (err: any) { console.error("Command error:", err.message); }
+  });
+
+  bot.onText(/\/redeem(?:\s+(.+))?/, async (msg, match) => {
+    try {
+      const chatId = msg.chat.id;
+      const tgUserId = msg.from!.id;
+      const tgUsername = msg.from!.username || msg.from!.first_name || `user_${tgUserId}`;
+      const code = match?.[1]?.trim();
+
+      if (!code) {
+        return bot.sendMessage(chatId, `🎟️ Redeem a Code\n\nUsage: /redeem CODE\n\nExample: /redeem netflix-free-5pts`, { parse_mode: "HTML" });
+      }
+
+      const user = await storage.getUserByTelegramId(String(tgUserId)) || await storage.getUserByUsername(tgUsername);
+      if (!user) return bot.sendMessage(chatId, "Please use /start first.");
+      if (user.isBanned) return bot.sendMessage(chatId, "⛔ You are banned.");
+
+      const rc = await storage.getRedeemCode(code);
+      if (!rc) return bot.sendMessage(chatId, "❌ Invalid code. Please check and try again.");
+      if (rc.currentUses >= rc.maxUses) return bot.sendMessage(chatId, "❌ This code has already been fully redeemed.");
+
+      const alreadyUsed = await storage.hasUsedRedeemCode(rc.id, user.id);
+      if (alreadyUsed) return bot.sendMessage(chatId, "❌ You have already used this code.");
+
+      await storage.useRedeemCode(rc.id, user.id);
+      await storage.addPoints(user.id, rc.points);
+
+      await bot.sendMessage(chatId,
+        `🎉 Code Redeemed Successfully!\n\n🎟️ Code: ${esc(rc.code)}\n💰 Points received: +${rc.points}\n💳 New balance: ${user.points + rc.points}`,
+        { parse_mode: "HTML" }
+      );
+
+      await notifyOwner(`🎟️ Code Redeemed!\n\n👤 User: @${esc(user.username)}\n🎟️ Code: ${esc(rc.code)}\n💰 Points: +${rc.points}\n📊 Uses: ${rc.currentUses + 1}/${rc.maxUses}`);
+    } catch (err: any) { console.error("Command error:", err.message); }
+  });
+
+  bot.onText(/\/createcode(?:\s+(.+))?/, async (msg, match) => {
+    try {
+      const chatId = msg.chat.id;
+      if (!await isAdminOrOwner(msg.from!.id)) return bot.sendMessage(chatId, "⛔ Admin only.");
+      const args = match?.[1]?.trim();
+      if (!args) {
+        return bot.sendMessage(chatId,
+          `🎟️ Create Redeem Code\n\nFormat: /createcode CODE|POINTS|MAX_USES\n\nExamples:\n/createcode netflix-vip|5|10\n/createcode gift-2025|3|1`,
+          { parse_mode: "HTML" }
+        );
+      }
+      const parts = args.split("|").map(p => p.trim());
+      if (parts.length < 2) return bot.sendMessage(chatId, "Format: /createcode CODE|POINTS|MAX_USES");
+      const [codeName, ptsStr, maxStr] = parts;
+      const pts = parseInt(ptsStr);
+      const maxUses = parseInt(maxStr) || 1;
+      if (isNaN(pts) || pts <= 0) return bot.sendMessage(chatId, "❌ Points must be a positive number.");
+      const existing = await storage.getRedeemCode(codeName);
+      if (existing) return bot.sendMessage(chatId, "❌ This code already exists. Choose a different name.");
+      const rc = await storage.createRedeemCode(codeName, pts, maxUses, String(msg.from!.id));
+      bot.sendMessage(chatId,
+        `✅ Redeem Code Created!\n\n🎟️ Code: ${esc(rc.code)}\n💰 Points: ${rc.points}\n👥 Max uses: ${rc.maxUses}\n\nUsers can redeem with:\n/redeem ${esc(rc.code)}`,
+        { parse_mode: "HTML", ...adminMenu() }
+      );
+    } catch (err: any) { console.error("Command error:", err.message); }
+  });
+
+  bot.onText(/\/codes/, async (msg) => {
+    try {
+      const chatId = msg.chat.id;
+      if (!await isAdminOrOwner(msg.from!.id)) return bot.sendMessage(chatId, "⛔ Admin only.");
+      const codes = await storage.getAllRedeemCodes();
+      if (codes.length === 0) return bot.sendMessage(chatId, "🎟️ No redeem codes yet. Create one with /createcode", adminMenu());
+      let msg2 = `🎟️ Redeem Codes (${codes.length})\n\n`;
+      codes.forEach(rc => {
+        const status = rc.currentUses >= rc.maxUses ? "❌ EXPIRED" : "✅ ACTIVE";
+        msg2 += `${status} ${esc(rc.code)}\n   💰 ${rc.points} pts | 👥 ${rc.currentUses}/${rc.maxUses} uses\n\n`;
+      });
+      bot.sendMessage(chatId, msg2, { parse_mode: "HTML", ...adminMenu() });
+    } catch (err: any) { console.error("Command error:", err.message); }
+  });
+
+  bot.onText(/\/deletecode (\S+)/, async (msg, match) => {
+    try {
+      const chatId = msg.chat.id;
+      if (!await isAdminOrOwner(msg.from!.id)) return bot.sendMessage(chatId, "⛔ Admin only.");
+      await storage.deleteRedeemCode(match![1]);
+      bot.sendMessage(chatId, `✅ Redeem code deleted.`, adminMenu());
+    } catch (err: any) { console.error("Command error:", err.message); }
+  });
+
+  // CALLBACK QUERY
+  bot.on("callback_query", async (query) => {
+    try {
+      const chatId = query.message!.chat.id;
+      const tgUserId = query.from.id;
+      const tgUsername = query.from.username || query.from.first_name || `user_${tgUserId}`;
+      const messageId = query.message!.message_id;
+
+      // Subscription check
+      if (query.data === "check_sub") {
+        await bot.answerCallbackQuery(query.id, { text: "Checking..." });
+        if (!await checkAllChannels(tgUserId)) {
+          return bot.answerCallbackQuery(query.id, { text: "❌ You haven't joined all channels yet!", show_alert: true });
+        }
+        try { await bot.deleteMessage(chatId, messageId); } catch {}
+        const { user, isNew, referrerId, referrerChatId, referrerUsername } =
+          await getOrCreateUser(String(tgUserId), String(chatId), tgUsername, startCache[tgUserId]);
+        delete startCache[tgUserId];
+        if (user.isBanned) return bot.sendMessage(chatId, `⛔ You are banned.\nReason: ${user.bannedReason || "No reason given."}`);
+        if (isNew) {
+          if (referrerId && referrerUsername) {
+            await notifyOwner(`🆕 New User Joined!\n👤 New: @${esc(tgUsername)}\n🆔 ID: ${tgUserId}\n👤 Referred by: @${esc(referrerUsername)}\n💰 +1 point added to @${esc(referrerUsername)}`);
+          } else {
+            await notifyOwner(`🆕 New User Joined!\n👤 @${esc(tgUsername)}\n🆔 ID: ${tgUserId}\n🔗 No referral`);
+          }
+          if (referrerId && referrerChatId) {
+            await notifyUser(referrerChatId, `🎉 You earned 1 point!\n👤 @${esc(tgUsername)} just joined using your referral link!`);
+          }
+        }
+        await sendWelcome(chatId, user, tgUserId);
+        return;
+      }
+
+      if (query.data === "out_of_stock") {
+        return bot.answerCallbackQuery(query.id, { text: "❌ This item is out of stock!", show_alert: true });
+      }
+
+      // Buy item
+      if (query.data?.startsWith("buy_item:")) {
+        await bot.answerCallbackQuery(query.id, { text: "Processing..." });
+        const itemId = query.data.split(":")[1];
+        const user = await storage.getUserByTelegramId(String(tgUserId)) ||
+          await storage.getUserByUsername(tgUsername);
+        if (!user) return bot.sendMessage(chatId, "Please use /start first.");
+        if (user.isBanned) return bot.sendMessage(chatId, "⛔ You are banned.");
+        const item = await storage.getItem(itemId);
+        if (!item) return bot.answerCallbackQuery(query.id, { text: "Item not found.", show_alert: true });
+        const availableCode = await storage.getAvailableCode(itemId);
+        if (!availableCode) return bot.answerCallbackQuery(query.id, { text: "❌ Out of stock!", show_alert: true });
+        if (user.points < item.price) {
+          return bot.answerCallbackQuery(query.id, {
+            text: `❌ Insufficient Points\nYou need: ${item.price}\nYou have: ${user.points}\n\nInvite friends to earn more!`,
+            show_alert: true,
+          });
+        }
+        const claimedCode = await storage.claimCode(availableCode.id, user.id);
+        await storage.deductPoints(user.id, item.price);
+        const remaining = await storage.getAvailableCodeCount(itemId);
+        await storage.updateItem(itemId, { stock: remaining });
+        if (remaining > 0 && remaining <= 3) {
+          await notifyOwner(`⚠️ Low Stock Alert!\n\n🎁 Item: ${esc(item.name)}\n📦 Remaining: ${remaining} code(s)`);
+        } else if (remaining === 0) {
+          await notifyOwner(`🚨 OUT OF STOCK!\n\n🎁 Item: ${esc(item.name)}\n📦 Remaining: 0`);
+        }
+        await storage.createPurchase(user.id, itemId, claimedCode.code);
+        await handlePurchase(chatId, tgUserId, user, item, claimedCode);
+        return;
+      }
+
+      // Reply ticket callback
+      if (query.data?.startsWith("reply_ticket:")) {
+        if (!await isAdminOrOwner(tgUserId)) {
+          return bot.answerCallbackQuery(query.id, { text: "⛔ Admin only!", show_alert: true });
+        }
+        await bot.answerCallbackQuery(query.id);
+        const ticketId = query.data.split(":")[1];
+        pending[Number(tgUserId)] = { action: "reply_ticket", data: { ticketId } };
+        return bot.sendMessage(chatId, `📝 Type your reply for ticket #${ticketId}:`, { parse_mode: "HTML" });
+      }
+
+      // Game Selection
+      if (query.data?.startsWith("game_select:")) {
+        const isAdminUser = await isAdminOrOwner(tgUserId);
+        if (!isGameEnabled && !isAdminUser) {
+          return bot.answerCallbackQuery(query.id, { text: "⛔ Games are currently disabled!", show_alert: true });
+        }
+        const gameType = query.data.split(":")[1];
+        const gameNames: any = { dice: "🎲 Dice Roll", coin: "🪙 Coin Flip", spin: "🎰 Lucky Spin" };
+        await bot.answerCallbackQuery(query.id);
+        try { await bot.deleteMessage(chatId, messageId); } catch {}
+        const uInfo = await storage.getUserByTelegramId(String(tgUserId));
+        return bot.sendMessage(chatId,
+          `${gameNames[gameType] || "🎮 Game"}\n${"─".repeat(30)}\n\n` +
+          `Choose your bet level:\n` +
+          `🟢 Easy: Bet 1, Win 2 (40% chance)\n` +
+          `🟡 Medium: Bet 3, Win 6 (35% chance)\n` +
+          `🔴 Hard: Bet 5, Win 12 (30% chance)\n\n` +
+          `💰 General Points: ${uInfo?.points || 0}\n🎮 Game Points: ${uInfo?.gamePoints || 0}`,
+          {
+            parse_mode: "HTML",
+            reply_markup: {
+              inline_keyboard: [
+                [
+                  { text: "🟢 Easy (1)", callback_data: `play:${gameType}:1` },
+                  { text: "🟡 Med (3)", callback_data: `play:${gameType}:3` },
+                  { text: "🔴 Hard (5)", callback_data: `play:${gameType}:5` },
+                ],
+                [{ text: "🔙 Back to Games", callback_data: "game_back" }],
+              ],
+            },
+          }
+        );
+      }
+
+      if (query.data === "game_back") {
+        await bot.answerCallbackQuery(query.id);
+        try { await bot.deleteMessage(chatId, messageId); } catch {}
+        const uInfo = await storage.getUserByTelegramId(String(tgUserId));
+        return bot.sendMessage(chatId,
+          `🎮 Game Center\n${"─".repeat(30)}\n\n💰 General Points: ${uInfo?.points || 0}\n🎮 Game Points: ${uInfo?.gamePoints || 0}\n\nChoose a game to play:`,
+          {
+            parse_mode: "HTML",
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "🎲 Dice Roll", callback_data: "game_select:dice" }],
+                [{ text: "🪙 Coin Flip", callback_data: "game_select:coin" }],
+                [{ text: "🎰 Lucky Spin", callback_data: "game_select:spin" }],
+                [{ text: "❌ Close", callback_data: "game_cancel" }],
+              ],
+            },
+          }
+        );
+      }
+
+      if (query.data?.startsWith("play:")) {
+        const isAdminUser = await isAdminOrOwner(tgUserId);
+        if (!isGameEnabled && !isAdminUser) {
+          return bot.answerCallbackQuery(query.id, { text: "⛔ Games are currently disabled!", show_alert: true });
+        }
+        await bot.answerCallbackQuery(query.id);
+        try { await bot.deleteMessage(chatId, messageId); } catch {}
+        const [, gameType, betStr] = query.data.split(":");
+        const betAmount = parseInt(betStr) || 0;
+        await playGameAdv(chatId, tgUserId, gameType, betAmount);
+        return;
+      }
+
+      if (query.data === "game_cancel") {
+        await bot.answerCallbackQuery(query.id, { text: "Game cancelled" });
+        try { await bot.deleteMessage(chatId, messageId); } catch {}
+        return;
+      }
+
+      if (query.data === "game_enable") {
+        if (!await isAdminOrOwner(tgUserId)) {
+          return bot.answerCallbackQuery(query.id, { text: "⛔ Admin access required!", show_alert: true });
+        }
+        isGameEnabled = true;
+        saveGameState();
+        await bot.answerCallbackQuery(query.id, { text: "✅ Game enabled!" });
+        try { await bot.deleteMessage(chatId, messageId); } catch {}
+        await bot.sendMessage(chatId, "🎮 Game has been enabled for all users!", adminMenu());
+        return;
+      }
+
+      if (query.data === "game_disable") {
+        if (!await isAdminOrOwner(tgUserId)) {
+          return bot.answerCallbackQuery(query.id, { text: "⛔ Admin access required!", show_alert: true });
+        }
+        isGameEnabled = false;
+        saveGameState();
+        await bot.answerCallbackQuery(query.id, { text: "❌ Game disabled!" });
+        try { await bot.deleteMessage(chatId, messageId); } catch {}
+        await bot.sendMessage(chatId, "🎮 Game has been disabled.", adminMenu());
+        return;
+      }
+
+      // Rating
+      if (query.data?.startsWith("rate:")) {
+        const rating = query.data.split(":")[1];
+        if (rating === "cancel") {
+          await bot.answerCallbackQuery(query.id, { text: "Rating cancelled" });
+          try { await bot.deleteMessage(chatId, messageId); } catch {}
+          return;
+        }
+        const ratingNum = parseInt(rating);
+        ratingPending[tgUserId] = { rating: ratingNum };
+        await bot.answerCallbackQuery(query.id, { text: "Thanks for rating!" });
+        try { await bot.deleteMessage(chatId, messageId); } catch {}
+        await bot.sendMessage(chatId,
+          `⭐ Thanks for rating us ${ratingNum} stars!\n\nWould you like to leave feedback? (optional)\nJust type your feedback, or send /skip to continue.`,
+          { parse_mode: "HTML" }
+        );
+        pending[Number(tgUserId)] = { action: "rating_feedback" };
+        return;
+      }
+
+      // Delete Stock
+      if (query.data?.startsWith("del_stock_pick:")) {
+        const itemId = query.data.split(":")[1];
+        if (!await isAdminOrOwner(tgUserId)) return bot.answerCallbackQuery(query.id, { text: "⛔ Admin only!", show_alert: true });
+        await bot.answerCallbackQuery(query.id);
+        const item = await storage.getItem(itemId);
+        if (!item) return bot.sendMessage(chatId, "Item not found.");
+        const available = await storage.getAvailableCodeCount(itemId);
+        return bot.sendMessage(chatId,
+          `🗑 Delete Stock for: ${item.name}\n📦 Available codes: ${available}\n\nChoose what to delete:`,
+          {
+            parse_mode: "HTML",
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "🗑 Delete Available Only (unused)", callback_data: `del_stock_avail:${itemId}` }],
+                [{ text: "🗑 Delete ALL (used + unused)", callback_data: `del_stock_all:${itemId}` }],
+                [{ text: "❌ Cancel", callback_data: "del_stock_cancel" }],
+              ],
+            },
+          }
+        );
+      }
+
+      if (query.data?.startsWith("del_stock_avail:")) {
+        const itemId = query.data.split(":")[1];
+        if (!await isAdminOrOwner(tgUserId)) return bot.answerCallbackQuery(query.id, { text: "⛔ Admin only!", show_alert: true });
+        await bot.answerCallbackQuery(query.id, { text: "Deleting..." });
+        const count = await storage.deleteStockCodesAvailable(itemId);
+        const item = await storage.getItem(itemId);
+        try { await bot.deleteMessage(chatId, messageId); } catch {}
+        return bot.sendMessage(chatId, `✅ Deleted ${count} unused codes from ${item?.name}`, { parse_mode: "HTML" });
+      }
+
+      if (query.data?.startsWith("del_stock_all:")) {
+        const itemId = query.data.split(":")[1];
+        if (!await isAdminOrOwner(tgUserId)) return bot.answerCallbackQuery(query.id, { text: "⛔ Admin only!", show_alert: true });
+        await bot.answerCallbackQuery(query.id, { text: "Deleting..." });
+        const count = await storage.deleteStockCodes(itemId);
+        const item = await storage.getItem(itemId);
+        try { await bot.deleteMessage(chatId, messageId); } catch {}
+        return bot.sendMessage(chatId, `✅ Deleted ${count} codes (all) from ${item?.name}`, { parse_mode: "HTML" });
+      }
+
+      if (query.data === "del_stock_cancel") {
+        await bot.answerCallbackQuery(query.id, { text: "Cancelled" });
+        try { await bot.deleteMessage(chatId, messageId); } catch {}
+        return;
+      }
+
+      // Redeem code callbacks
+      if (query.data === "rc_create") {
+        if (!await isAdminOrOwner(tgUserId)) return bot.answerCallbackQuery(query.id, { text: "⛔ Admin only!", show_alert: true });
+        await bot.answerCallbackQuery(query.id);
+        try { await bot.deleteMessage(chatId, messageId); } catch {}
+        const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        let codeName = "";
+        for (let i = 0; i < 8; i++) codeName += chars[Math.floor(Math.random() * chars.length)];
+        codeName = `ANI-${codeName}`;
+        pending[Number(tgUserId)] = { action: "rc_step2_pts", data: { codeName } };
+        return bot.sendMessage(chatId,
+          `🎟️ Create Redeem Code — Step 1/2\n${"─".repeat(30)}\n\n🎟️ Generated Code: ${esc(codeName)}\n\n💰 How many points will this code give?`,
+          {
+            parse_mode: "HTML",
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "1 pt", callback_data: "rc_pts:1" }, { text: "2 pts", callback_data: "rc_pts:2" }, { text: "3 pts", callback_data: "rc_pts:3" }],
+                [{ text: "5 pts", callback_data: "rc_pts:5" }, { text: "10 pts", callback_data: "rc_pts:10" }, { text: "15 pts", callback_data: "rc_pts:15" }],
+                [{ text: "20 pts", callback_data: "rc_pts:20" }, { text: "50 pts", callback_data: "rc_pts:50" }, { text: "100 pts", callback_data: "rc_pts:100" }],
+                [{ text: "✏️ Custom amount", callback_data: "rc_pts:0" }],
+              ],
+            },
+          }
+        );
+      }
+
+      if (query.data?.startsWith("rc_pts:")) {
+        if (!await isAdminOrOwner(tgUserId)) return bot.answerCallbackQuery(query.id, { text: "⛔ Admin only!", show_alert: true });
+        await bot.answerCallbackQuery(query.id);
+        try { await bot.deleteMessage(chatId, messageId); } catch {}
+        const pts = parseInt(query.data.split(":")[1]);
+        if (pts === 0) {
+          pending[Number(tgUserId)] = { action: "rc_step2_custom_pts", data: { ...pending[Number(tgUserId)]?.data } };
+          return bot.sendMessage(chatId, `🎟️ Create Redeem Code\n${"─".repeat(30)}\n\n📝 Send the custom points amount:`, { parse_mode: "HTML" });
+        }
+        pending[Number(tgUserId)] = { action: "rc_step3_uses", data: { ...pending[Number(tgUserId)]?.data, points: pts } };
+        return bot.sendMessage(chatId,
+          `🎟️ Create Redeem Code — Step 2/2\n${"─".repeat(30)}\n\n🎟️ Code: ${esc(pending[Number(tgUserId)]?.data?.codeName || "")}\n💰 Points: ${pts}\n\n👥 How many users can use this code?`,
+          {
+            parse_mode: "HTML",
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "1 user", callback_data: "rc_uses:1" }, { text: "5 users", callback_data: "rc_uses:5" }, { text: "10 users", callback_data: "rc_uses:10" }],
+                [{ text: "25 users", callback_data: "rc_uses:25" }, { text: "50 users", callback_data: "rc_uses:50" }, { text: "100 users", callback_data: "rc_uses:100" }],
+                [{ text: "♾ Unlimited (9999)", callback_data: "rc_uses:9999" }],
+                [{ text: "✏️ Custom number", callback_data: "rc_uses:0" }],
+              ],
+            },
+          }
+        );
+      }
+
+      if (query.data?.startsWith("rc_uses:")) {
+        if (!await isAdminOrOwner(tgUserId)) return bot.answerCallbackQuery(query.id, { text: "⛔ Admin only!", show_alert: true });
+        await bot.answerCallbackQuery(query.id);
+        try { await bot.deleteMessage(chatId, messageId); } catch {}
+        const uses = parseInt(query.data.split(":")[1]);
+        if (uses === 0) {
+          pending[Number(tgUserId)] = { action: "rc_step3_custom_uses", data: { ...pending[Number(tgUserId)]?.data } };
+          return bot.sendMessage(chatId, `🎟️ Create Redeem Code — Step 3/3\n${"─".repeat(30)}\n\n📝 Send the max number of users who can use this code:`, { parse_mode: "HTML" });
+        }
+        const data = pending[Number(tgUserId)]?.data || {};
+        delete pending[Number(tgUserId)];
+        const rc = await storage.createRedeemCode(data.codeName, data.points, uses, String(tgUserId));
+        return bot.sendMessage(chatId,
+          `✅ Redeem Code Created!\n${"─".repeat(30)}\n\n🎟️ Code: ${esc(rc.code)}\n💰 Points: ${rc.points}\n👥 Max uses: ${rc.maxUses === 9999 ? "Unlimited" : rc.maxUses}\n\n📢 Share this with users:\n/redeem ${esc(rc.code)}`,
+          { parse_mode: "HTML", ...adminMenu() }
+        );
+      }
+
+      if (query.data === "rc_delete_pick") {
+        if (!await isAdminOrOwner(tgUserId)) return bot.answerCallbackQuery(query.id, { text: "⛔ Admin only!", show_alert: true });
+        await bot.answerCallbackQuery(query.id);
+        const codes = await storage.getAllRedeemCodes();
+        if (codes.length === 0) return bot.sendMessage(chatId, "No codes to delete.");
+        try { await bot.deleteMessage(chatId, messageId); } catch {}
+        const buttons = codes.map(rc => [{ text: `🗑 ${rc.code} (${rc.points}pts, ${rc.currentUses}/${rc.maxUses})`, callback_data: `rc_del:${rc.id}` }]);
+        buttons.push([{ text: "❌ Cancel", callback_data: "rc_del_cancel" }]);
+        return bot.sendMessage(chatId, `🗑 Select code to delete:`, { parse_mode: "HTML", reply_markup: { inline_keyboard: buttons } });
+      }
+
+      if (query.data?.startsWith("rc_del:")) {
+        if (!await isAdminOrOwner(tgUserId)) return bot.answerCallbackQuery(query.id, { text: "⛔ Admin only!", show_alert: true });
+        const id = query.data.split(":")[1];
+        await bot.answerCallbackQuery(query.id, { text: "Deleted!" });
+        await storage.deleteRedeemCode(id);
+        try { await bot.deleteMessage(chatId, messageId); } catch {}
+        return bot.sendMessage(chatId, `✅ Redeem code deleted.`, adminMenu());
+      }
+
+      if (query.data === "rc_del_cancel") {
+        await bot.answerCallbackQuery(query.id, { text: "Cancelled" });
+        try { await bot.deleteMessage(chatId, messageId); } catch {}
+        return;
+      }
+
+      // Broadcast
+      if (query.data === "broadcast_yes") {
+        if (!await isAdminOrOwner(tgUserId)) return bot.answerCallbackQuery(query.id, { text: "⛔ Admin only!", show_alert: true });
+        const state = pending[Number(tgUserId)];
+        if (!state || state.action !== "broadcast_confirm") return bot.answerCallbackQuery(query.id, { text: "❌ No broadcast pending.", show_alert: true });
+        const broadcastMsg = state.data.message;
+        delete pending[Number(tgUserId)];
+        await bot.answerCallbackQuery(query.id, { text: "Sending..." });
+        try { await bot.deleteMessage(chatId, messageId); } catch {}
+        const allUsers = await storage.getAllUsers();
+        let sent = 0, failed = 0;
+        const chunkSize = 20;
+        for (let i = 0; i < allUsers.length; i += chunkSize) {
+          const chunk = allUsers.slice(i, i + chunkSize);
+          await Promise.all(chunk.map(async (u: any) => {
+            if (!u.chatId || u.isBanned) return;
+            try { await bot.sendMessage(u.chatId, broadcastMsg); sent++; } catch { failed++; }
+          }));
+          if (i + chunkSize < allUsers.length) await new Promise(r => setTimeout(r, 500));
+        }
+        return bot.sendMessage(chatId, `📢 Broadcast done!\n✅ Sent: ${sent}\n❌ Failed: ${failed}`, { parse_mode: "HTML", ...adminMenu() });
+      }
+
+      if (query.data === "broadcast_no") {
+        delete pending[Number(tgUserId)];
+        await bot.answerCallbackQuery(query.id, { text: "Cancelled" });
+        try { await bot.deleteMessage(chatId, messageId); } catch {}
+        return bot.sendMessage(chatId, "❌ Broadcast cancelled.", adminMenu());
+      }
+
+      // Backup
+      if (query.data === "backup_users") {
+        if (!await isAdminOrOwner(tgUserId)) return bot.answerCallbackQuery(query.id, { text: "⛔ Admin only!", show_alert: true });
+        await bot.answerCallbackQuery(query.id, { text: "Generating users backup..." });
+        const allUsers = await storage.getAllUsers();
+        let fileContent = `👥 USERS BACKUP - ${new Date().toISOString()}\n${"=".repeat(40)}\n\n`;
+        for (const u of allUsers) {
+          fileContent += `ID: ${u.id}\nTelegram ID: ${u.telegramId}\nUsername: @${u.username}\nPoints: ${u.points}\nGame Points: ${u.gamePoints || 0}\nBanned: ${u.isBanned ? "Yes" : "No"}\n${"─".repeat(20)}\n`;
+        }
+        const pathMod = await import("path");
+        const fsMod = await import("fs");
+        const tmpFile = pathMod.join("/tmp", `users_backup_${Date.now()}.txt`);
+        fsMod.writeFileSync(tmpFile, fileContent, "utf-8");
+        await bot.sendDocument(chatId, tmpFile, { caption: `👥 Users Data Backup\n📅 ${new Date().toLocaleString()}\n👥 Total: ${allUsers.length} users`, parse_mode: "HTML" });
+        try { fsMod.unlinkSync(tmpFile); } catch {}
+        return;
+      }
+
+      if (query.data === "backup_codes") {
+        if (String(tgUserId) !== OWNER_ID) return bot.answerCallbackQuery(query.id, { text: "⛔ Owner only!", show_alert: true });
+        await bot.answerCallbackQuery(query.id, { text: "Generating backup..." });
+        const allCodes = await storage.getAllStockCodes();
+        if (allCodes.length === 0) return bot.sendMessage(chatId, "📦 No codes in database yet.");
+        let fileContent = `STOCK CODES BACKUP — ${new Date().toISOString()}\n${"═".repeat(50)}\n\n`;
+        const grouped: Record<string, { available: string[]; used: string[] }> = {};
+        for (const code of allCodes) {
+          const item = await storage.getItem(code.itemId);
+          const itemName = item?.name || "Unknown";
+          if (!grouped[itemName]) grouped[itemName] = { available: [], used: [] };
+          const line = code.claimed ? `${code.code}  [USED]` : code.code;
+          if (code.claimed) grouped[itemName].used.push(line);
+          else grouped[itemName].available.push(line);
+        }
+        for (const [itemName, data] of Object.entries(grouped)) {
+          fileContent += `📦 ${itemName}\n${"─".repeat(40)}\n✅ Available (${data.available.length}):\n`;
+          data.available.forEach(c => { fileContent += `  ${c}\n`; });
+          fileContent += `\n❌ Used (${data.used.length}):\n`;
+          data.used.forEach(c => { fileContent += `  ${c}\n`; });
+          fileContent += `\n`;
+        }
+        const fs = await import("fs");
+        const pathMod = await import("path");
+        const tmpFile = pathMod.join("/tmp", `backup_codes_${Date.now()}.txt`);
+        fs.writeFileSync(tmpFile, fileContent, "utf-8");
+        await bot.sendDocument(chatId, tmpFile, { caption: `📦 Stock Codes Backup\n📅 ${new Date().toLocaleString()}\n📦 Total: ${allCodes.length} codes`, parse_mode: "HTML" });
+        try { fs.unlinkSync(tmpFile); } catch {}
+        return;
+      }
+
+      if (query.data === "backup_source") {
+        if (String(tgUserId) !== OWNER_ID) return bot.answerCallbackQuery(query.id, { text: "⛔ Owner only!", show_alert: true });
+        await bot.answerCallbackQuery(query.id, { text: "Generating source backup..." });
+        await sendSourceBackupToOwner();
+        return;
+      }
+
+    } catch (err: any) {
+      console.error("Error in callback_query:", err.message);
+    }
+  });
+
+  // MESSAGE HANDLER
+  bot.on("message", async (msg) => {
+    const currentTime = Date.now();
+    const userId = msg.from?.id;
+
+    if (userId) {
+      const banExpiry = tempBans.get(userId);
+      if (banExpiry && Date.now() < banExpiry) return;
+
+      const lastMsgTime = rateLimit.get(userId) || 0;
+      if (currentTime - lastMsgTime < 200) {
+        const warnings = (spamWarnings.get(userId) || 0) + 1;
+        spamWarnings.set(userId, warnings);
+        if (warnings === 5) {
+          bot.sendMessage(msg.chat.id, "⚠️ <b>Warning:</b> You are sending messages too fast. Please slow down.", { parse_mode: "HTML" }).catch(() => {});
+        } else if (warnings >= 10) {
+          bot.sendMessage(msg.chat.id, "🚫 <b>Anti-Spam:</b> You have been temporarily muted for 1 minute.", { parse_mode: "HTML" }).catch(() => {});
+          tempBans.set(userId, Date.now() + 60000);
+          spamWarnings.set(userId, 0);
+        }
+        return;
+      } else {
+        if (Date.now() - lastMsgTime > 5000) spamWarnings.set(userId, 0);
+      }
+      rateLimit.set(userId, Date.now());
+    }
+
+    try {
+      const chatId = msg.chat.id;
+      const tgUserId = msg.from!.id;
+      const tgUsername = msg.from!.username || msg.from!.first_name || `user_${tgUserId}`;
+      const text = msg.text || "";
+
+      // === SCREENSHOT / PHOTO HANDLER ===
+      // Only forward to channel when user is in waitingScreenshot state (after purchase)
+      if (msg.photo) {
+        const photoId = msg.photo[msg.photo.length - 1].file_id;
+        const userCaption = msg.caption || "";
+
+        if (waitingScreenshot[tgUserId]) {
+          // This is a purchase proof screenshot
+          const info = waitingScreenshot[tgUserId];
+          delete waitingScreenshot[tgUserId];
+          const caption = `📸 Screenshot Proof\n\n👤 User: @${esc(info.username)}\n🎁 Item: ${esc(info.itemName)}\n📅 ${new Date().toLocaleString()}` +
+            (userCaption ? `\n💬 Caption: ${esc(userCaption)}` : "");
+
+          // Send screenshot to channel ONLY (not to bot chat)
+          if (SCREENSHOT_CHANNEL && SCREENSHOT_CHANNEL.trim() !== "") {
+            try {
+              await bot.sendPhoto(SCREENSHOT_CHANNEL, photoId, { caption, parse_mode: "HTML" });
+              console.log(`✅ Screenshot sent to channel: ${SCREENSHOT_CHANNEL}`);
+            } catch (err: any) {
+              console.error(`⚠️ Failed to send screenshot to channel ${SCREENSHOT_CHANNEL}:`, err.message);
+              console.error("📌 Make sure the bot is added as an admin to the channel and the channel name is correct.");
+            }
+          } else {
+            console.warn("⚠️ SCREENSHOT_CHANNEL not configured");
+          }
+          await bot.sendMessage(chatId, `✅ Screenshot received! Thank you.`);
+          return;
+        }
+
+        // Random photo from user — only notify owner, do NOT send to channel
+        const user = await storage.getUserByTelegramId(String(tgUserId));
+        const uname = user?.username || tgUsername;
+        const caption = `📸 Photo from @${esc(uname)}\n📅 ${new Date().toLocaleString()}` +
+          (userCaption ? `\n💬 Caption: ${esc(userCaption)}` : "");
+
+        if (OWNER_ID) {
+          try { await bot.sendPhoto(OWNER_ID, photoId, { caption, parse_mode: "HTML" }); } catch {}
+        }
+        // Do NOT forward to SCREENSHOT_CHANNEL for random photos
+        return;
+      }
+
+      // Support ticket from pending
+      if (pending[chatId]?.action === "awaiting_support_message") {
+        if (!text || text.startsWith("/")) return;
+        delete pending[chatId];
+        const ticket = await storage.createTicket(String(msg.from?.id), msg.from?.username || "Unknown", text)
+          .catch(() => ({ id: Math.random().toString(36).substring(7) }));
+        bot.sendMessage(chatId, `✅ Your ticket has been submitted. We will reply soon.\n🎫 Ticket ID: #${ticket.id}`, userMenu());
+        const admins = await storage.getAdmins().catch(() => []);
+        for (const adminId of admins) {
+          bot.sendMessage(adminId, `📬 <b>New Support Ticket!</b>\n\n👤 From: @${msg.from?.username || "Unknown"}\n🆔 ID: ${msg.from?.id}\n🎫 Ticket ID: #${ticket.id}\n📝 Message:\n${text}`, { parse_mode: "HTML" }).catch(() => {});
+        }
+        return;
+      }
+
+      if (text === "/done" && pending[Number(tgUserId)]?.action === "add_stock") {
+        // Let pending handler below process /done
+      } else if (text.startsWith("/")) return;
+
+      // Subscription gate
+      if (CHANNELS.length > 0 && !await checkAllChannels(tgUserId)) {
+        const { text: t, opts } = joinChannelsMsg();
+        return bot.sendMessage(chatId, t, opts);
+      }
+
+      const user = await storage.getUserByTelegramId(String(tgUserId)) ||
+        await storage.getUserByUsername(tgUsername);
+
+      if (!user) return bot.sendMessage(chatId, "Please use /start first.");
+      if (user.isBanned) return bot.sendMessage(chatId, `⛔ You are banned.\nReason: ${user.bannedReason || "No reason given."}`);
+
+      const isAdmin = await isAdminOrOwner(tgUserId);
+
+      // Pending multi-step actions
+      if (pending[Number(tgUserId)]) {
+        const state = pending[Number(tgUserId)];
+
+        if (text === "🔙 Cancel") {
+          delete pending[Number(tgUserId)];
+          return bot.sendMessage(chatId, "❌ Action canceled.", userMenu(isAdmin));
+        }
+
+        if (state.action === "support_ticket") {
+          const ticket = await storage.createTicket(String(tgUserId), tgUsername, text);
+          delete pending[Number(tgUserId)];
+          const adminMsg = `🎫 <b>New Support Ticket</b>\n\n👤 User: @${esc(tgUsername)} (${tgUserId})\n💬 Message:\n${esc(text)}`;
+          const inlineReply = { inline_keyboard: [[{ text: "📝 Reply to Ticket", callback_data: `reply_ticket:${ticket.id}` }]] };
+          if (OWNER_ID) {
+            try { await bot.sendMessage(OWNER_ID, adminMsg, { parse_mode: "HTML", reply_markup: inlineReply }); } catch {}
+          }
+          const admins = await storage.getAdmins();
+          for (const a of admins) {
+            if (a !== OWNER_ID) {
+              try { await bot.sendMessage(a, adminMsg, { parse_mode: "HTML", reply_markup: inlineReply }); } catch {}
+            }
+          }
+          return bot.sendMessage(chatId, "✅ Your ticket has been submitted successfully. We will reply to you as soon as possible.", userMenu(isAdmin));
+        }
+
+        if (state.action === "reply_ticket") {
+          const ticketId = state.data.ticketId;
+          const ticket = await storage.getTicket(ticketId);
+          if (ticket) {
+            await storage.closeTicket(ticketId, text);
+            try {
+              await bot.sendMessage(ticket.userId, `📩 <b>Reply from Support</b>\n\n${esc(text)}`, { parse_mode: "HTML" });
+              await bot.sendMessage(chatId, "✅ Reply sent successfully.", adminMenu());
+            } catch {
+              await bot.sendMessage(chatId, "❌ Could not send reply to the user (they might have blocked the bot).", adminMenu());
+            }
+          } else {
+            await bot.sendMessage(chatId, "❌ Ticket not found.", adminMenu());
+          }
+          delete pending[Number(tgUserId)];
+          return;
+        }
+
+        if (state.action === "rating_feedback") {
+          delete pending[Number(tgUserId)];
+          const ratingData = ratingPending[tgUserId];
+          if (!ratingData) return;
+          delete ratingPending[tgUserId];
+          const feedback = text === "/skip" ? "No feedback provided" : text;
+          const ratingStars = "⭐".repeat(ratingData.rating);
+          const ratingMsg =
+            `⭐ New Rating Received!\n${"─".repeat(30)}\n\n` +
+            `👤 User: @${esc(user.username)}\n` +
+            `🆔 ID: ${tgUserId}\n` +
+            `⭐ Rating: ${ratingStars} (${ratingData.rating}/5)\n` +
+            `💬 Feedback: ${feedback}\n` +
+            `📅 ${new Date().toLocaleString()}`;
+          if (OWNER_ID) { try { await bot.sendMessage(OWNER_ID, ratingMsg, { parse_mode: "HTML" }); } catch {} }
+          await bot.sendMessage(chatId, `✅ Thank you for your feedback!\n\nYour rating helps us improve the bot experience.`, { parse_mode: "HTML" });
+          return;
+        }
+
+        if (state.action === "broadcast") {
+          pending[Number(tgUserId)] = { action: "broadcast_confirm", data: { message: text } };
+          const totalUsers = await storage.getTotalUsers();
+          return bot.sendMessage(chatId,
+            `📢 Broadcast Preview:\n${"─".repeat(30)}\n\n${esc(text)}\n\n${"─".repeat(30)}\n👥 Will be sent to ${totalUsers} users.\n\n⚠️ Are you sure?`,
+            {
+              parse_mode: "HTML",
+              reply_markup: {
+                inline_keyboard: [
+                  [{ text: "✅ Yes, Send", callback_data: "broadcast_yes" }, { text: "❌ Cancel", callback_data: "broadcast_no" }],
+                ],
+              },
+            }
+          );
+        }
+
+        if (state.action === "broadcast_confirm") {
+          delete pending[Number(tgUserId)];
+          return;
+        }
+
+        if (state.action === "redeem_waiting") {
+          delete pending[Number(tgUserId)];
+          const code = text.trim();
+          if (!code) return bot.sendMessage(chatId, "❌ Please send a valid code.");
+          const rc = await storage.getRedeemCode(code);
+          if (!rc) return bot.sendMessage(chatId, "❌ Invalid code. Please check and try again.", userMenu(isAdmin));
+          if (rc.currentUses >= rc.maxUses) return bot.sendMessage(chatId, "❌ This code has already been fully redeemed.", userMenu(isAdmin));
+          const alreadyUsed = await storage.hasUsedRedeemCode(rc.id, user.id);
+          if (alreadyUsed) return bot.sendMessage(chatId, "❌ You have already used this code.", userMenu(isAdmin));
+          await storage.useRedeemCode(rc.id, user.id);
+          await storage.addPoints(user.id, rc.points);
+          await bot.sendMessage(chatId,
+            `🎉 Code Redeemed Successfully!\n${"─".repeat(30)}\n\n🎟️ Code: ${esc(rc.code)}\n💰 Points received: +${rc.points}\n💳 New balance: ${user.points + rc.points}`,
+            userMenu(isAdmin)
+          );
+          await notifyOwner(`🎟️ Code Redeemed!\n\n👤 User: @${esc(user.username)}\n🎟️ Code: ${esc(rc.code)}\n💰 Points: +${rc.points}\n📊 Code uses: ${rc.currentUses + 1}/${rc.maxUses}`);
+          return;
+        }
+
+        if (state.action === "rc_step2_pts") {
+          pending[Number(tgUserId)] = { action: "rc_step2_pts", data: state.data };
+          return;
+        }
+
+        if (state.action === "rc_step2_custom_pts") {
+          const pts = parseInt(text.trim());
+          if (isNaN(pts) || pts <= 0) return bot.sendMessage(chatId, "❌ Must be a positive number. Try again:");
+          pending[Number(tgUserId)] = { action: "rc_step3_uses", data: { ...state.data, points: pts } };
+          return bot.sendMessage(chatId,
+            `🎟️ Create Redeem Code — Step 2/2\n${"─".repeat(30)}\n\n🎟️ Code: ${esc(state.data?.codeName || "")}\n💰 Points: ${pts}\n\n👥 How many users can use this code?`,
+            {
+              parse_mode: "HTML",
+              reply_markup: {
+                inline_keyboard: [
+                  [{ text: "1 user", callback_data: "rc_uses:1" }, { text: "5 users", callback_data: "rc_uses:5" }, { text: "10 users", callback_data: "rc_uses:10" }],
+                  [{ text: "25 users", callback_data: "rc_uses:25" }, { text: "50 users", callback_data: "rc_uses:50" }, { text: "100 users", callback_data: "rc_uses:100" }],
+                  [{ text: "♾ Unlimited (9999)", callback_data: "rc_uses:9999" }],
+                  [{ text: "✏️ Custom number", callback_data: "rc_uses:0" }],
+                ],
+              },
+            }
+          );
+        }
+
+        if (state.action === "rc_step3_custom_uses") {
+          const uses = parseInt(text.trim());
+          if (isNaN(uses) || uses <= 0) return bot.sendMessage(chatId, "❌ Must be a positive number. Try again:");
+          const data = state.data || {};
+          delete pending[Number(tgUserId)];
+          const rc = await storage.createRedeemCode(data.codeName, data.points, uses, String(tgUserId));
+          return bot.sendMessage(chatId,
+            `✅ Redeem Code Created!\n${"─".repeat(30)}\n\n🎟️ Code: ${esc(rc.code)}\n💰 Points: ${rc.points}\n👥 Max uses: ${rc.maxUses}\n\n📢 Share this with users:\n/redeem ${esc(rc.code)}`,
+            { parse_mode: "HTML", ...adminMenu() }
+          );
+        }
+
+        if (state.action === "add_points") {
+          delete pending[Number(tgUserId)];
+          const parts = text.split(" ");
+          if (parts.length < 2) return bot.sendMessage(chatId, "Format: @username amount");
+          const uname = parts[0];
+          const amt = parseInt(parts[1]);
+          if (isNaN(amt) || amt <= 0) return bot.sendMessage(chatId, "Invalid amount.");
+          const target = await storage.getUserByUsername(uname.replace("@", ""));
+          if (!target) return bot.sendMessage(chatId, "User not found.");
+          await storage.addPoints(target.id, amt);
+          return bot.sendMessage(chatId, `✅ Added ${amt} points to @${target.username}.\nNew balance: ${target.points + amt}`, adminMenu());
+        }
+
+        if (state.action === "remove_points") {
+          delete pending[Number(tgUserId)];
+          const parts = text.split(" ");
+          if (parts.length < 2) return bot.sendMessage(chatId, "Format: @username amount");
+          const uname = parts[0];
+          const amt = parseInt(parts[1]);
+          if (isNaN(amt) || amt <= 0) return bot.sendMessage(chatId, "Invalid amount.");
+          const target = await storage.getUserByUsername(uname.replace("@", ""));
+          if (!target) return bot.sendMessage(chatId, "User not found.");
+          if (target.points < amt) return bot.sendMessage(chatId, `❌ User only has ${target.points} points.`, { parse_mode: "HTML" });
+          await storage.deductPoints(target.id, amt);
+          return bot.sendMessage(chatId, `✅ Removed ${amt} points from @${target.username}.\nNew balance: ${target.points - amt}`, adminMenu());
+        }
+
+        if (state.action === "ban_user") {
+          delete pending[Number(tgUserId)];
+          const parts = text.split("|");
+          const uname = parts[0].trim().replace("@", "");
+          const reason = parts[1]?.trim() || "No reason given";
+          const target = await storage.getUserByUsername(uname);
+          if (!target) return bot.sendMessage(chatId, "User not found.");
+          await storage.banUser(target.id, reason);
+          return bot.sendMessage(chatId, `🚫 Banned @${target.username}\nReason: ${reason}`, adminMenu());
+        }
+
+        if (state.action === "unban_user") {
+          delete pending[Number(tgUserId)];
+          const uname = text.trim().replace("@", "");
+          const target = await storage.getUserByUsername(uname);
+          if (!target) return bot.sendMessage(chatId, "User not found.");
+          await storage.unbanUser(target.id);
+          return bot.sendMessage(chatId, `✅ Unbanned @${target.username}`, adminMenu());
+        }
+
+        if (state.action === "add_stock") {
+          if (!state.data?.itemId) {
+            const item = await storage.getItem(text.trim());
+            if (!item) {
+              delete pending[Number(tgUserId)];
+              return bot.sendMessage(chatId, "❌ Item not found.", adminMenu());
+            }
+            pending[Number(tgUserId)] = { action: "add_stock", data: { itemId: item.id } };
+            return bot.sendMessage(chatId,
+              `📦 Adding codes for: ${item.name}\n\n` +
+              `Send accounts using | to separate fields:\n` +
+              `email|password|country|plan\n\n` +
+              `✅ You can send 1 account or many (one per line)\n` +
+              `✅ Keep sending more — each message adds to stock\n` +
+              `✅ Send /done when finished\n\n` +
+              `Example:\nemail@gmail.com|pass123|US|Premium`,
+              { parse_mode: "HTML" }
+            );
+          } else {
+            if (text.trim().toLowerCase() === "/done") {
+              delete pending[Number(tgUserId)];
+              const item = await storage.getItem(state.data.itemId);
+              const available = await storage.getAvailableCodeCount(state.data.itemId);
+              if (available <= 5) {
+                const warn = `⚠️ LOW STOCK ALERT!\n\n🎁 Item: ${item?.name}\n📦 Remaining: ${available} codes\n⏰ ${new Date().toLocaleString()}`;
+                if (OWNER_ID) { try { await bot.sendMessage(OWNER_ID, warn, { parse_mode: "HTML" }); } catch {} }
+              }
+              return bot.sendMessage(chatId,
+                `✅ Done adding stock!\n\n🎁 Item: ${item?.name}\n📦 Total available: ${available} codes`,
+                { parse_mode: "HTML", ...adminMenu() }
+              );
+            }
+            const codeStrings = text.split(/\r?\n/).map(c => c.trim()).filter(c => c.length > 0);
+            if (codeStrings.length === 0) return bot.sendMessage(chatId, "❌ No codes found. Send codes or /done to finish.");
+            const stockCodeObjs = codeStrings.map(code => ({ itemId: state.data.itemId, code }));
+            await storage.addStockCodes(stockCodeObjs);
+            const item = await storage.getItem(state.data.itemId);
+            const available = await storage.getAvailableCodeCount(state.data.itemId);
+            await storage.updateItem(state.data.itemId, { stock: available });
+
+            if (available <= 5) {
+              const warn = `⚠️ LOW STOCK ALERT!\n\n🎁 Item: ${item?.name}\n📦 Remaining: ${available} codes`;
+              if (OWNER_ID) { try { await bot.sendMessage(OWNER_ID, warn, { parse_mode: "HTML" }); } catch {} }
+            }
+            return bot.sendMessage(chatId,
+              `✅ Added ${codeStrings.length} code(s) to ${item?.name}\n📦 Total available stock: ${available}\n\n📩 Send more codes or /done to finish`,
+              { parse_mode: "HTML" }
+            );
+          }
+        }
+
+        if (state.action === "add_admin") {
+          delete pending[Number(tgUserId)];
+          if (String(tgUserId) !== OWNER_ID) return bot.sendMessage(chatId, "⛔ Owner only.");
+          const tid = text.trim();
+          await storage.addAdmin(tid, tgUsername);
+          return bot.sendMessage(chatId, `✅ Admin added! Telegram ID: ${tid}`, adminMenu());
+        }
+
+        if (state.action === "remove_admin") {
+          delete pending[Number(tgUserId)];
+          if (String(tgUserId) !== OWNER_ID) return bot.sendMessage(chatId, "⛔ Owner only.");
+          const tid = text.trim();
+          await storage.removeAdmin(tid);
+          return bot.sendMessage(chatId, `✅ Admin removed! Telegram ID: ${tid}`, adminMenu());
+        }
+      }
+
+      // USER MENU BUTTONS
+      if (text === "💰 Balance") {
+        return bot.sendMessage(chatId, `💰 Balance: ${user.points} Points\n🎮 Game Points: ${user.gamePoints || 0}\n\n🏅 Refer friends & earn more!`, { parse_mode: "HTML" });
+      }
+
+      if (text === "🏆 Top Referrals") {
+        const allUsers = await storage.getAllUsers();
+        const refCounts = new Map<string, number>();
+        allUsers.forEach(u => {
+          if (u.referredBy) refCounts.set(u.referredBy, (refCounts.get(u.referredBy) || 0) + 1);
+        });
+        const topUsers = allUsers
+          .map(u => ({ username: u.username, count: refCounts.get(u.id) || 0 }))
+          .filter(u => u.count > 0)
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 10);
+        let msg = "🏆 <b>Top 10 Referrals</b>\n\n";
+        if (topUsers.length === 0) msg += "No referrals yet.";
+        else topUsers.forEach((u, i) => { msg += `${i + 1}. @${esc(u.username)} — ${u.count} referrals\n`; });
+        return bot.sendMessage(chatId, msg, { parse_mode: "HTML" });
+      }
+
+      if (text === "👥 Referral") {
+        const referrals = await storage.getReferredUsers(user.id);
+        const link = `https://t.me/${BOT_USERNAME}?start=ref_${user.referralCode}`;
+        return bot.sendMessage(chatId,
+          `💰 Earn 1 POINT per referral!\n\n🔗 Your Link:\n${link}\n\n🎯 You Invited: ${referrals.length} Users\n\nShare with friends & earn!`,
+          { parse_mode: "HTML" }
+        );
+      }
+
+      if (text === "💲 Withdraw") {
+        const storeItems = await storage.getItems();
+        if (storeItems.length === 0) return bot.sendMessage(chatId, "🛍️ No items available yet. Check back soon!");
+        let msg2 =
+          `🎮 PREMIUM SHOP\n${"─".repeat(32)}\n\n` +
+          `🎁 Exchange Your Points for Premium Accounts\n\n` +
+          `💰 General Points: ${user.points}\n🎮 Game Points: ${user.gamePoints || 0}\n\n${"─".repeat(32)}\n\n`;
+        const itemEmojis = ["⭐", "💎", "🔥", "⚡", "🎁", "🚀", "👑", "🎉"];
+        storeItems.forEach((item, i) => {
+          const emoji = itemEmojis[i % itemEmojis.length];
+          const stockTxt = item.stock !== null && item.stock !== undefined ? ` | Stock: ${item.stock}` : "";
+          msg2 += `👉${emoji} ${item.name} [ ${item.price} Points ]${stockTxt}.\n`;
+        });
+        const inlineButtons: TelegramBot.InlineKeyboardButton[][] = storeItems.map((item, i) => {
+          const emoji = itemEmojis[i % itemEmojis.length];
+          const outOfStock = item.stock !== null && item.stock !== undefined && item.stock <= 0;
+          return [{
+            text: outOfStock ? `❌ ${item.name} (Out of Stock)` : `${emoji} ${item.name}`,
+            callback_data: outOfStock ? "out_of_stock" : `buy_item:${item.id}`,
+          }];
+        });
+        return bot.sendMessage(chatId, msg2, { parse_mode: "HTML", reply_markup: { inline_keyboard: inlineButtons } });
+      }
+
+      if (text === "🎟️ Redeem Code") {
+        pending[Number(tgUserId)] = { action: "redeem_waiting" };
+        return bot.sendMessage(chatId,
+          `🎟️ Redeem a Code\n${"─".repeat(30)}\n\n📝 Send the code you received:\n\n<i>Example: netflix-vip</i>`,
+          { parse_mode: "HTML" }
+        );
+      }
+
+      if (text === "🎮 Games 🎮") {
+        const isAdminUser = await isAdminOrOwner(tgUserId);
+        if (!isGameEnabled && !isAdminUser) {
+          return bot.sendMessage(chatId, `⛔ Games are currently disabled.\n\nThey will be available soon. Please check back later!`, { parse_mode: "HTML" });
+        }
+        return bot.sendMessage(chatId,
+          `🎮 Game Center\n${"─".repeat(30)}\n\n💰 General Points: ${user.points}\n🎮 Game Points: ${user.gamePoints || 0}\n\nChoose a game to play:`,
+          {
+            parse_mode: "HTML",
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "🎲 Dice Roll", callback_data: "game_select:dice" }],
+                [{ text: "🪙 Coin Flip", callback_data: "game_select:coin" }],
+                [{ text: "🎰 Lucky Spin", callback_data: "game_select:spin" }],
+                [{ text: "❌ Close", callback_data: "game_cancel" }],
+              ],
+            },
+          }
+        );
+      }
+
+      if (text === "📊 Statistics") {
+        const referrals = await storage.getReferredUsers(user.id);
+        const link = `https://t.me/${BOT_USERNAME}?start=ref_${user.referralCode}`;
+        return bot.sendMessage(chatId,
+          `📊 Your Stats\n\n💰 General Points: ${user.points}\n🎮 Game Points: ${user.gamePoints || 0}\n👥 Referrals: ${referrals.length}\n\n🔗 Link:\n${link}`,
+          { parse_mode: "HTML" }
+        );
+      }
+
+      if (text === "📞 Support") {
+        pending[Number(tgUserId)] = { action: "support_ticket" };
+        return bot.sendMessage(chatId,
+          "📞 Customer Support\n\nPlease type your complaint, inquiry, or suggestion below. Our team will review it and reply directly here.\n\nOr type <b>Cancel</b> to return.",
+          { parse_mode: "HTML", reply_markup: { keyboard: [[{ text: "🔙 Cancel" }]], resize_keyboard: true } }
+        );
+      }
+
+      if (text === "⭐ Rate Us") {
+        return bot.sendMessage(chatId,
+          `⭐ Rate Our Bot!\n${"─".repeat(30)}\n\nHow would you rate your experience?\n\nYour feedback helps us improve!`,
+          {
+            parse_mode: "HTML",
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "1 ⭐", callback_data: "rate:1" }, { text: "2 ⭐", callback_data: "rate:2" }, { text: "3 ⭐", callback_data: "rate:3" }],
+                [{ text: "4 ⭐", callback_data: "rate:4" }, { text: "5 ⭐", callback_data: "rate:5" }, { text: "❌ Cancel", callback_data: "rate:cancel" }],
+              ],
+            },
+          }
+        );
+      }
+
+      if (text === "🔐 Admin Panel") {
+        if (!isAdmin) return bot.sendMessage(chatId, "⛔ Access denied.");
+        return bot.sendMessage(chatId, "👑 Admin Panel\n\nChoose an option:", adminMenu());
+      }
+
+      if (text === "🔙 User Menu") {
+        return sendWelcome(chatId, user, tgUserId);
+      }
+
+      // ADMIN ONLY FROM HERE
+      if (!isAdmin) return;
+
+      if (text === "📊 Bot Stats") {
+        const totalUsers = await storage.getTotalUsers();
+        const totalPurchases = await storage.getTotalPurchases();
+        const adminsCount = (await storage.getAdmins()).length;
+        return bot.sendMessage(chatId,
+          `📊 Bot Statistics\n\n👥 Total Users: ${totalUsers}\n🛍️ Total Purchases: ${totalPurchases}\n👑 Admins: ${adminsCount}`,
+          adminMenu()
+        );
+      }
+
+      if (text === "📈 Advanced Stats") {
+        const now = new Date();
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+        const monthAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+        const [todayUsers, weekUsers, monthUsers] = await Promise.all([
+          storage.getUsersSince(today), storage.getUsersSince(weekAgo), storage.getUsersSince(monthAgo),
+        ]);
+        const [todayPurchases, weekPurchases, monthPurchases] = await Promise.all([
+          storage.getPurchasesSince(today), storage.getPurchasesSince(weekAgo), storage.getPurchasesSince(monthAgo),
+        ]);
+        const topPoints = await storage.getTopUsersByPoints(5);
+        const topRefs = await storage.getReferralStats();
+        const totalUsers = await storage.getTotalUsers();
+        const totalPurchases = await storage.getTotalPurchases();
+        let msg2 = `📈 Advanced Statistics\n${"─".repeat(30)}\n\n`;
+        msg2 += `📅 Users Joined\n   Today: ${todayUsers.length}\n   This week: ${weekUsers.length}\n   This month: ${monthUsers.length}\n   Total: ${totalUsers}\n\n`;
+        msg2 += `🛍️ Purchases\n   Today: ${todayPurchases.length}\n   This week: ${weekPurchases.length}\n   This month: ${monthPurchases.length}\n   Total: ${totalPurchases}\n\n`;
+        if (topPoints.length > 0) {
+          msg2 += `💰 Top Users (Points)\n`;
+          const medals = ["🥇", "🥈", "🥉"];
+          topPoints.forEach((u: any, i: number) => { msg2 += `   ${medals[i] || `${i + 1}.`} @${esc(u.username)} — ${u.points} pts\n`; });
+          msg2 += `\n`;
+        }
+        if (topRefs.length > 0) {
+          msg2 += `👥 Top Referrers\n`;
+          const medals = ["🥇", "🥈", "🥉"];
+          topRefs.forEach((r: any, i: number) => { msg2 += `   ${medals[i] || `${i + 1}.`} @${esc(r.user.username)} — ${r.referralCount} refs\n`; });
+        }
+        return bot.sendMessage(chatId, msg2, adminMenu());
+      }
+
+      if (text === "👥 Users") {
+        const allUsers = await storage.getAllUsers();
+        let msg2 = `👥 Users (${allUsers.length})\n\n`;
+        allUsers.slice(0, 20).forEach((u: any, i: number) => {
+          msg2 += `${i + 1}. @${u.username} — 💰${u.points} pts${u.isBanned ? " 🚫BANNED" : ""}\n`;
+        });
+        if (allUsers.length > 20) msg2 += `\n... and ${allUsers.length - 20} more.`;
+        return bot.sendMessage(chatId, msg2, adminMenu());
+      }
+
+      if (text === "🛍️ Items") {
+        const storeItems = await storage.getItems();
+        if (storeItems.length === 0) return bot.sendMessage(chatId, "No items yet. Use /additem to add.", adminMenu());
+        let msg2 = `🛍️ Items (${storeItems.length})\n\n`;
+        storeItems.forEach(item => {
+          const stockTxt = item.stock === null || item.stock === undefined ? "∞" : String(item.stock);
+          msg2 += `🔹 [ID:${item.id}] ${item.name} — ${item.price} pts | Stock: ${stockTxt}\n`;
+          if (item.description) msg2 += `   ${item.description}\n`;
+        });
+        msg2 += `\nCommands:\n/additem Name|Price|Desc\n/delitem &lt;id&gt;`;
+        return bot.sendMessage(chatId, msg2, adminMenu());
+      }
+
+      if (text === "➕ Add Points") {
+        pending[Number(tgUserId)] = { action: "add_points" };
+        return bot.sendMessage(chatId, "Send: @username amount\n\nExample: @ahmed 5");
+      }
+
+      if (text === "➖ Remove Points") {
+        pending[Number(tgUserId)] = { action: "remove_points" };
+        return bot.sendMessage(chatId, "Send: @username amount\n\nExample: @ahmed 3");
+      }
+
+      if (text === "🚫 Ban User") {
+        pending[Number(tgUserId)] = { action: "ban_user" };
+        return bot.sendMessage(chatId, "Send: @username|reason\n\nExample: @spammer|Spamming");
+      }
+
+      if (text === "✅ Unban User") {
+        pending[Number(tgUserId)] = { action: "unban_user" };
+        return bot.sendMessage(chatId, "Send the username to unban:\n\nExample: @ahmed");
+      }
+
+      if (text === "📦 Add Stock") {
+        const storeItems = await storage.getItems();
+        pending[Number(tgUserId)] = { action: "add_stock", data: {} };
+        let msg2 = `📦 Add Stock\n\nAvailable items:\n`;
+        storeItems.forEach(item => { msg2 += `[${item.id}] ${item.name}\n`; });
+        msg2 += `\nSend the item ID to add codes for:`;
+        return bot.sendMessage(chatId, msg2, { parse_mode: "HTML" });
+      }
+
+      if (text === "🗑 Delete Stock") {
+        const storeItems = await storage.getItems();
+        if (storeItems.length === 0) return bot.sendMessage(chatId, "No items yet.", adminMenu());
+        const inlineButtons: TelegramBot.InlineKeyboardButton[][] = [];
+        for (const item of storeItems) {
+          const available = await storage.getAvailableCodeCount(item.id);
+          inlineButtons.push([{ text: `🗑 ${item.name} (${available} available)`, callback_data: `del_stock_pick:${item.id}` }]);
+        }
+        return bot.sendMessage(chatId, `🗑 Delete Stock\n\nChoose the item to delete codes from:`, { parse_mode: "HTML", reply_markup: { inline_keyboard: inlineButtons } });
+      }
+
+      if (text === "👑 Admins") {
+        if (String(tgUserId) !== OWNER_ID) return bot.sendMessage(chatId, "⛔ Owner only.", adminMenu());
+        const adminList = await storage.getAdmins();
+        let msg2 = `👑 Admins (${adminList.length})\n\n`;
+        adminList.forEach((a: any, i: number) => { msg2 += `${i + 1}. ID: ${a}\n`; });
+        msg2 += `\nTo add: /addadmin &lt;telegramId&gt;\nTo remove: /removeadmin &lt;telegramId&gt;`;
+        return bot.sendMessage(chatId, msg2, adminMenu());
+      }
+
+      if (text === "🎟️ Redeem Codes") {
+        const codes = await storage.getAllRedeemCodes();
+        let msg2 = `🎟️ Redeem Codes\n${"─".repeat(30)}\n\n`;
+        if (codes.length === 0) msg2 += `📭 No codes yet.\n\n`;
+        else {
+          codes.forEach(rc => {
+            const status = rc.currentUses >= rc.maxUses ? "❌" : "✅";
+            msg2 += `${status} [ID:${rc.id}] ${esc(rc.code)}\n   💰 ${rc.points} pts | 👥 ${rc.currentUses}/${rc.maxUses} uses\n\n`;
+          });
+        }
+        return bot.sendMessage(chatId, msg2, {
+          parse_mode: "HTML",
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: "➕ Create New Code", callback_data: "rc_create" }],
+              ...(codes.length > 0 ? [[{ text: "🗑 Delete a Code", callback_data: "rc_delete_pick" }]] : []),
+            ],
+          },
+        });
+      }
+
+      if (text === "📢 Broadcast") {
+        pending[Number(tgUserId)] = { action: "broadcast" };
+        return bot.sendMessage(chatId, "📢 Send the message you want to broadcast to all users:");
+      }
+
+      if (text === "🎮 Game Control") {
+        if (!await isAdminOrOwner(tgUserId)) return bot.sendMessage(chatId, "⛔ Admin only!");
+        const status = isGameEnabled ? "✅ ENABLED" : "❌ DISABLED";
+        return bot.sendMessage(chatId,
+          `🎮 Game Control Panel\n${"─".repeat(30)}\n\nCurrent status: ${status}\n\nChoose action:`,
+          {
+            parse_mode: "HTML",
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "✅ Enable Game", callback_data: "game_enable" }],
+                [{ text: "❌ Disable Game", callback_data: "game_disable" }],
+              ],
+            },
+          }
+        );
+      }
+
+      if (text === "📖 Admin Help") {
+        const helpText =
+          `📖 Admin Help — Commands & Guide\n${"─".repeat(32)}\n\n` +
+          `🔹 User Management\n` +
+          `• 👥 Users — View all registered users\n` +
+          `• ➕ Add Points — Give points to a user\n  Format: @username amount\n` +
+          `• ➖ Remove Points — Take points from a user\n  Format: @username amount\n` +
+          `• 🚫 Ban User — Ban a user with reason\n  Format: @username|reason\n` +
+          `• ✅ Unban User — Unban a user\n  Format: @username\n\n` +
+          `🔹 Shop Management\n` +
+          `• 🛍️ Items — View all shop items\n` +
+          `• /additem — Add new item\n  Format: /additem Name|Price|Description\n` +
+          `• /delitem — Delete an item\n  Format: /delitem itemId\n` +
+          `• 📦 Add Stock — Add account codes\n` +
+          `  1. Send item ID\n  2. Paste accounts: email|pass|country|plan\n  3. Send /done to finish\n\n` +
+          `🔹 Game Control\n` +
+          `• 🎮 Game Control — Enable/disable the game\n\n` +
+          `🔹 Other\n` +
+          `• 📊 Bot Stats — Total users & purchases\n` +
+          `• 📢 Broadcast — Send message to all users\n` +
+          `• 💾 Backup — Export data (Owner only)\n` +
+          `• 👑 Admins — Manage admins (Owner only)\n` +
+          `  /addadmin telegramId\n  /removeadmin telegramId\n` +
+          `• /setpoints — Set exact points\n  Format: /setpoints @username amount`;
+        return bot.sendMessage(chatId, helpText, { parse_mode: "HTML", ...adminMenu() });
+      }
+
+      if (text === "💾 Backup") {
+        if (String(tgUserId) !== OWNER_ID) return bot.sendMessage(chatId, "⛔ This feature is for the owner only.", adminMenu());
+        return bot.sendMessage(chatId, `💾 Backup — Choose what to export:`, {
+          parse_mode: "HTML",
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: "📦 Backup Stock Codes", callback_data: "backup_codes" }],
+              [{ text: "👥 Backup Users Data", callback_data: "backup_users" }],
+              [{ text: "📂 Backup Bot Source Code", callback_data: "backup_source" }],
+            ],
+          },
+        });
+      }
+
+    } catch (err: any) {
+      console.error("Error in message handler:", err.message);
+    }
+  });
+
+  bot.on("polling_error", (err) => { console.error("Bot polling error:", err.message); });
+
+  // Clean up caches every hour
+  setInterval(() => {
+    const sKeys = Object.keys(startCache);
+    if (sKeys.length > 100) for (const k of sKeys) delete startCache[parseInt(k)];
+    const wKeys = Object.keys(waitingScreenshot);
+    if (wKeys.length > 5000) for (const k of wKeys) delete waitingScreenshot[parseInt(k)];
+    const pKeys = Object.keys(pending);
+    if (pKeys.length > 5000) for (const k of pKeys) delete pending[parseInt(k)];
+    const rKeys = Object.keys(ratingPending);
+    if (rKeys.length > 5000) for (const k of rKeys) delete ratingPending[parseInt(k)];
+  }, 60 * 60 * 1000);
+
+  console.log("✅ Bot is running!");
+}
+
+
+
+════════════════════════════════════════════════════════════
+FILE: server/storage.ts
+════════════════════════════════════════════════════════════
+
+// @ts-nocheck
+import { randomUUID } from "crypto";
+import * as fs from "fs";
+import * as path from "path";
+
+export interface User {
+  id: string;
+  telegramId: string;
+  chatId?: string;
+  username: string;
+  points: number;
+  gamePoints: number;
+  balance: number;
+  referralCode: string;
+  referredBy?: string;
+  isAdmin: boolean;
+  isBanned: boolean;
+  bannedReason?: string;
+  createdAt: Date;
+}
+
+export interface Item {
+  id: string;
+  name: string;
+  description?: string;
+  price: number;
+  stock: number;
+  createdAt: Date;
+}
+
+export interface StockCode {
+  id: string;
+  itemId: string;
+  code: string;
+  claimed: boolean;
+  claimedBy?: string;
+  claimedAt?: Date;
+  isClaimed?: boolean;
+  claimedByUserId?: string;
+}
+
+export interface RedeemCode {
+  id: string;
+  code: string;
+  points: number;
+  maxUses: number;
+  currentUses: number;
+  creator?: string;
+}
+
+export interface Purchase {
+  id: string;
+  userId: string;
+  itemId: string;
+  code: string;
+  purchasedAt: Date;
+}
+
+export interface Ticket {
+  id: string;
+  userId: string;
+  username: string;
+  message: string;
+  status: "open" | "closed";
+  reply?: string;
+  createdAt: Date;
+}
+
+export interface BotConfig {
+  rateLimitMs: number;
+  enableNotifications: boolean;
+  enableTickets: boolean;
+  enableGames: boolean;
+  maxRateLimitWarnings: number;
+  ticketAutoReply: string;
+}
+
+export interface IStorage {
+  getUserByTelegramId(telegramId: string): Promise<User | undefined>;
+  getUserByUsername(username: string): Promise<User | undefined>;
+  getUserByReferralCode(code: string): Promise<User | undefined>;
+  getUser(id: string): Promise<User | undefined>;
+  createUser(user: any): Promise<User>;
+  getAllUsers(): Promise<User[]>;
+  getUsersSince(timestamp: Date): Promise<User[]>;
+  banUser(userId: string, reason: string): Promise<void>;
+  unbanUser(userId: string): Promise<void>;
+  getTotalUsers(): Promise<number>;
+  updateUserChatAndTelegramId(userId: string, chatId: string, telegramId: string): Promise<void>;
+
+  addPoints(userId: string, amount: number): Promise<void>;
+  deductPoints(userId: string, amount: number): Promise<void>;
+  addGamePoints(userId: string, amount: number): Promise<void>;
+  deductGamePoints(userId: string, amount: number): Promise<void>;
+  getTopUsersByPoints(limit?: number): Promise<User[]>;
+
+  createItem(item: Omit<Item, "id" | "createdAt">): Promise<Item>;
+  getItem(id: string): Promise<Item | undefined>;
+  getItems(): Promise<Item[]>;
+  updateItem(id: string, updates: Partial<Item>): Promise<void>;
+  deleteItem(id: string): Promise<void>;
+
+  addStockCodes(codes: { itemId: string; code: string }[]): Promise<void>;
+  getAvailableCode(itemId: string): Promise<StockCode | undefined>;
+  getAvailableCodeCount(itemId: string): Promise<number>;
+  claimCode(codeId: string, userId: string): Promise<StockCode>;
+  getAllStockCodes(): Promise<StockCode[]>;
+  deleteStockCodes(itemId: string): Promise<number>;
+  deleteStockCodesAvailable(itemId: string): Promise<number>;
+
+  createRedeemCode(code: string, points: number, maxUses: number, creator: string): Promise<RedeemCode>;
+  getRedeemCode(code: string): Promise<RedeemCode | undefined>;
+  getAllRedeemCodes(): Promise<RedeemCode[]>;
+  useRedeemCode(codeId: string, userId: string): Promise<void>;
+  hasUsedRedeemCode(codeId: string, userId: string): Promise<boolean>;
+  deleteRedeemCode(id: string): Promise<void>;
+
+  createPurchase(userId: string, itemId: string, code: string): Promise<Purchase>;
+  getPurchasesSince(timestamp: Date): Promise<Purchase[]>;
+  getTotalPurchases(): Promise<number>;
+
+  addAdmin(telegramId: string, username?: string): Promise<void>;
+  removeAdmin(telegramId: string): Promise<void>;
+  isAdmin(telegramId: string): Promise<boolean>;
+  getAdmins(): Promise<string[]>;
+
+  getReferredUsers(userId: string): Promise<User[]>;
+  getReferralStats(): Promise<{ user: User; referralCount: number }[]>;
+
+  createTicket(userId: string, username: string, message: string): Promise<Ticket>;
+  getTicket(id: string): Promise<Ticket | undefined>;
+  getOpenTickets(): Promise<Ticket[]>;
+  closeTicket(id: string, reply?: string): Promise<void>;
+  getUserTickets(userId: string): Promise<Ticket[]>;
+
+  getConfig(): Promise<BotConfig>;
+  updateConfig(updates: Partial<BotConfig>): Promise<void>;
+}
+
+export class MemStorage implements IStorage {
+  private users: Map<string, User> = new Map();
+  private items: Map<string, Item> = new Map();
+  private stockCodes: Map<string, StockCode> = new Map();
+  private redeemCodes: Map<string, RedeemCode> = new Map();
+  private usedCodes: Set<string> = new Set();
+  private purchases: Purchase[] = [];
+  private admins: Set<string> = new Set();
+  private tickets: Map<string, Ticket> = new Map();
+  private stockCodeCounter = 0;
+
+  private dataDir = path.join(process.cwd(), ".data");
+  private usersFile = path.join(this.dataDir, "users.json");
+  private itemsFile = path.join(this.dataDir, "items.json");
+  private stockFile = path.join(this.dataDir, "stock.json");
+  private redeemFile = path.join(this.dataDir, "redeem.json");
+  private purchasesFile = path.join(this.dataDir, "purchases.json");
+  private adminsFile = path.join(this.dataDir, "admins.json");
+  private ticketsFile = path.join(this.dataDir, "tickets.json");
+
+  private botConfig: BotConfig = {
+    rateLimitMs: 700,
+    enableNotifications: true,
+    enableTickets: true,
+    enableGames: false,
+    maxRateLimitWarnings: 3,
+    ticketAutoReply: "✅ Your ticket has been submitted. We will reply soon.",
+  };
+
+  constructor() {
+    this.ensureDataDir();
+    this.loadFromFiles();
+  }
+
+  private ensureDataDir() {
+    if (!fs.existsSync(this.dataDir)) {
+      fs.mkdirSync(this.dataDir, { recursive: true });
+    }
+  }
+
+  private loadFromFiles() {
+    try {
+      if (fs.existsSync(this.usersFile)) {
+        const data = JSON.parse(fs.readFileSync(this.usersFile, "utf-8"));
+        this.users = new Map(data);
+        // Fix dates
+        for (const [k, u] of this.users) {
+          u.createdAt = new Date(u.createdAt);
+        }
+      }
+      if (fs.existsSync(this.itemsFile)) {
+        const data = JSON.parse(fs.readFileSync(this.itemsFile, "utf-8"));
+        this.items = new Map(data);
+        for (const [k, item] of this.items) {
+          item.createdAt = new Date(item.createdAt);
+        }
+      }
+      if (fs.existsSync(this.stockFile)) {
+        const data = JSON.parse(fs.readFileSync(this.stockFile, "utf-8"));
+        this.stockCodes = new Map(data);
+      }
+      if (fs.existsSync(this.redeemFile)) {
+        const data = JSON.parse(fs.readFileSync(this.redeemFile, "utf-8"));
+        this.redeemCodes = new Map(data);
+        if (data.usedCodes) this.usedCodes = new Set(data.usedCodes);
+      }
+      if (fs.existsSync(this.purchasesFile)) {
+        const data = JSON.parse(fs.readFileSync(this.purchasesFile, "utf-8"));
+        this.purchases = data.map((p: any) => ({ ...p, purchasedAt: new Date(p.purchasedAt) }));
+      }
+      if (fs.existsSync(this.adminsFile)) {
+        const data = JSON.parse(fs.readFileSync(this.adminsFile, "utf-8"));
+        this.admins = new Set(data);
+      }
+      if (fs.existsSync(this.ticketsFile)) {
+        const data = JSON.parse(fs.readFileSync(this.ticketsFile, "utf-8"));
+        this.tickets = new Map(data);
+        for (const [k, t] of this.tickets) {
+          t.createdAt = new Date(t.createdAt);
+        }
+      }
+    } catch (err) {
+      console.log("Could not load data files, starting fresh:", err.message);
+    }
+  }
+
+  private saveToFiles() {
+    try {
+      this.ensureDataDir();
+      fs.writeFileSync(this.usersFile, JSON.stringify(Array.from(this.users.entries())), "utf-8");
+      fs.writeFileSync(this.itemsFile, JSON.stringify(Array.from(this.items.entries())), "utf-8");
+      fs.writeFileSync(this.stockFile, JSON.stringify(Array.from(this.stockCodes.entries())), "utf-8");
+      fs.writeFileSync(
+        this.redeemFile,
+        JSON.stringify({ codes: Array.from(this.redeemCodes.entries()), usedCodes: Array.from(this.usedCodes) }),
+        "utf-8"
+      );
+      fs.writeFileSync(this.purchasesFile, JSON.stringify(this.purchases), "utf-8");
+      fs.writeFileSync(this.adminsFile, JSON.stringify(Array.from(this.admins)), "utf-8");
+      fs.writeFileSync(this.ticketsFile, JSON.stringify(Array.from(this.tickets.entries())), "utf-8");
+    } catch (err) {
+      console.error("Error saving data files:", err.message);
+    }
+  }
+
+  async getUser(id: string): Promise<User | undefined> {
+    return this.users.get(id);
+  }
+
+  async getUserByUsername(username: string): Promise<User | undefined> {
+    return Array.from(this.users.values()).find((u) => u.username === username);
+  }
+
+  async getUserByTelegramId(telegramId: string): Promise<User | undefined> {
+    return Array.from(this.users.values()).find((u) => u.telegramId === telegramId);
+  }
+
+  async getUserByReferralCode(code: string): Promise<User | undefined> {
+    return Array.from(this.users.values()).find((u) => u.referralCode === code);
+  }
+
+  async createUser(userData: any): Promise<User> {
+    const id = randomUUID();
+    const newUser: User = {
+      ...userData,
+      id,
+      points: 0,
+      gamePoints: 0,
+      balance: 0,
+      isAdmin: false,
+      isBanned: false,
+      createdAt: new Date(),
+    };
+    this.users.set(id, newUser);
+    this.saveToFiles();
+    return newUser;
+  }
+
+  async updateUserChatAndTelegramId(userId: string, chatId: string, telegramId: string): Promise<void> {
+    const user = this.users.get(userId);
+    if (user) {
+      user.chatId = chatId;
+      user.telegramId = telegramId;
+      this.saveToFiles();
+    }
+  }
+
+  async getAllUsers(): Promise<User[]> {
+    return Array.from(this.users.values());
+  }
+
+  async getUsersSince(timestamp: Date): Promise<User[]> {
+    return Array.from(this.users.values()).filter((u) => new Date(u.createdAt) >= timestamp);
+  }
+
+  async getTotalUsers(): Promise<number> {
+    return this.users.size;
+  }
+
+  async banUser(userId: string, reason: string): Promise<void> {
+    const user = this.users.get(userId);
+    if (user) {
+      user.isBanned = true;
+      user.bannedReason = reason;
+      this.saveToFiles();
+    }
+  }
+
+  async unbanUser(userId: string): Promise<void> {
+    const user = this.users.get(userId);
+    if (user) {
+      user.isBanned = false;
+      user.bannedReason = undefined;
+      this.saveToFiles();
+    }
+  }
+
+  async addPoints(userId: string, amount: number): Promise<void> {
+    const user = this.users.get(userId);
+    if (user) {
+      user.points = (user.points || 0) + amount;
+      this.saveToFiles();
+    }
+  }
+
+  async deductPoints(userId: string, amount: number): Promise<void> {
+    const user = this.users.get(userId);
+    if (user) {
+      user.points = Math.max(0, (user.points || 0) - amount);
+      this.saveToFiles();
+    }
+  }
+
+  async addGamePoints(userId: string, amount: number): Promise<void> {
+    const user = this.users.get(userId);
+    if (user) {
+      user.gamePoints = (user.gamePoints || 0) + amount;
+      this.saveToFiles();
+    }
+  }
+
+  async deductGamePoints(userId: string, amount: number): Promise<void> {
+    const user = this.users.get(userId);
+    if (user) {
+      user.gamePoints = Math.max(0, (user.gamePoints || 0) - amount);
+      this.saveToFiles();
+    }
+  }
+
+  async getTopUsersByPoints(limit = 5): Promise<User[]> {
+    return Array.from(this.users.values())
+      .sort((a, b) => (b.points || 0) - (a.points || 0))
+      .slice(0, limit);
+  }
+
+  async createItem(item: Omit<Item, "id" | "createdAt">): Promise<Item> {
+    const newItem: Item = { ...item, id: randomUUID(), createdAt: new Date() };
+    this.items.set(newItem.id, newItem);
+    this.saveToFiles();
+    return newItem;
+  }
+
+  async getItem(id: string): Promise<Item | undefined> {
+    return this.items.get(id);
+  }
+
+  async getItems(): Promise<Item[]> {
+    return Array.from(this.items.values());
+  }
+
+  async updateItem(id: string, updates: Partial<Item>): Promise<void> {
+    const item = this.items.get(id);
+    if (item) {
+      Object.assign(item, updates);
+      this.saveToFiles();
+    }
+  }
+
+  async deleteItem(id: string): Promise<void> {
+    this.items.delete(id);
+    this.saveToFiles();
+  }
+
+  async addStockCodes(codes: { itemId: string; code: string }[]): Promise<void> {
+    for (const codeObj of codes) {
+      this.stockCodeCounter++;
+      const stockCode: StockCode = {
+        id: randomUUID(),
+        itemId: codeObj.itemId,
+        code: codeObj.code,
+        claimed: false,
+        isClaimed: false,
+      };
+      this.stockCodes.set(stockCode.id, stockCode);
+    }
+    this.saveToFiles();
+  }
+
+  async getAvailableCode(itemId: string): Promise<StockCode | undefined> {
+    return Array.from(this.stockCodes.values()).find(
+      (sc) => sc.itemId === itemId && !sc.claimed && !sc.isClaimed
+    );
+  }
+
+  async getAvailableCodeCount(itemId: string): Promise<number> {
+    return Array.from(this.stockCodes.values()).filter(
+      (sc) => sc.itemId === itemId && !sc.claimed && !sc.isClaimed
+    ).length;
+  }
+
+  async claimCode(codeId: string, userId: string): Promise<StockCode> {
+    const code = this.stockCodes.get(codeId);
+    if (!code) throw new Error("Code not found");
+    code.claimed = true;
+    code.isClaimed = true;
+    code.claimedBy = userId;
+    code.claimedByUserId = userId;
+    code.claimedAt = new Date();
+    this.saveToFiles();
+    return code;
+  }
+
+  async getAllStockCodes(): Promise<StockCode[]> {
+    return Array.from(this.stockCodes.values());
+  }
+
+  async deleteStockCodes(itemId: string): Promise<number> {
+    let count = 0;
+    for (const [key, code] of Array.from(this.stockCodes.entries())) {
+      if (code.itemId === itemId) {
+        this.stockCodes.delete(key);
+        count++;
+      }
+    }
+    this.saveToFiles();
+    return count;
+  }
+
+  async deleteStockCodesAvailable(itemId: string): Promise<number> {
+    let count = 0;
+    for (const [key, code] of Array.from(this.stockCodes.entries())) {
+      if (code.itemId === itemId && !code.claimed && !code.isClaimed) {
+        this.stockCodes.delete(key);
+        count++;
+      }
+    }
+    this.saveToFiles();
+    return count;
+  }
+
+  async createRedeemCode(code: string, points: number, maxUses: number, creator: string): Promise<RedeemCode> {
+    const id = randomUUID();
+    const newCode: RedeemCode = { id, code, points, maxUses, currentUses: 0, creator };
+    this.redeemCodes.set(id, newCode);
+    this.saveToFiles();
+    return newCode;
+  }
+
+  async getRedeemCode(code: string): Promise<RedeemCode | undefined> {
+    return Array.from(this.redeemCodes.values()).find((c) => c.code === code);
+  }
+
+  async getAllRedeemCodes(): Promise<RedeemCode[]> {
+    return Array.from(this.redeemCodes.values());
+  }
+
+  async hasUsedRedeemCode(codeId: string, userId: string): Promise<boolean> {
+    return this.usedCodes.has(`${codeId}_${userId}`);
+  }
+
+  async useRedeemCode(codeId: string, userId: string): Promise<void> {
+    this.usedCodes.add(`${codeId}_${userId}`);
+    const code = this.redeemCodes.get(codeId);
+    if (code) code.currentUses = (code.currentUses || 0) + 1;
+    this.saveToFiles();
+  }
+
+  async deleteRedeemCode(id: string): Promise<void> {
+    this.redeemCodes.delete(id);
+    this.saveToFiles();
+  }
+
+  async createPurchase(userId: string, itemId: string, code: string): Promise<Purchase> {
+    const purchase: Purchase = {
+      id: randomUUID(),
+      userId,
+      itemId,
+      code,
+      purchasedAt: new Date(),
+    };
+    this.purchases.push(purchase);
+    this.saveToFiles();
+    return purchase;
+  }
+
+  async getPurchasesSince(timestamp: Date): Promise<Purchase[]> {
+    return this.purchases.filter((p) => new Date(p.purchasedAt) >= timestamp);
+  }
+
+  async getTotalPurchases(): Promise<number> {
+    return this.purchases.length;
+  }
+
+  async addAdmin(telegramId: string, username?: string): Promise<void> {
+    this.admins.add(telegramId);
+    this.saveToFiles();
+  }
+
+  async removeAdmin(telegramId: string): Promise<void> {
+    this.admins.delete(telegramId);
+    this.saveToFiles();
+  }
+
+  async isAdmin(telegramId: string): Promise<boolean> {
+    return this.admins.has(telegramId);
+  }
+
+  async getAdmins(): Promise<string[]> {
+    return Array.from(this.admins.values());
+  }
+
+  async getReferredUsers(userId: string): Promise<User[]> {
+    return Array.from(this.users.values()).filter((u) => u.referredBy === userId);
+  }
+
+  async getReferralStats(): Promise<{ user: User; referralCount: number }[]> {
+    const refCounts = new Map<string, number>();
+    for (const u of this.users.values()) {
+      if (u.referredBy) {
+        refCounts.set(u.referredBy, (refCounts.get(u.referredBy) || 0) + 1);
+      }
+    }
+    const result: { user: User; referralCount: number }[] = [];
+    for (const [userId, count] of refCounts.entries()) {
+      const user = this.users.get(userId);
+      if (user) result.push({ user, referralCount: count });
+    }
+    return result.sort((a, b) => b.referralCount - a.referralCount).slice(0, 10);
+  }
+
+  async createTicket(userId: string, username: string, message: string): Promise<Ticket> {
+    const id = randomUUID();
+    const ticket: Ticket = { id, userId, username, message, status: "open", createdAt: new Date() };
+    this.tickets.set(id, ticket);
+    this.saveToFiles();
+    return ticket;
+  }
+
+  async getTicket(id: string): Promise<Ticket | undefined> {
+    return this.tickets.get(id);
+  }
+
+  async getOpenTickets(): Promise<Ticket[]> {
+    return Array.from(this.tickets.values()).filter((t) => t.status === "open");
+  }
+
+  async closeTicket(id: string, reply?: string): Promise<void> {
+    const ticket = this.tickets.get(id);
+    if (ticket) {
+      ticket.status = "closed";
+      ticket.reply = reply;
+      this.saveToFiles();
+    }
+  }
+
+  async getUserTickets(userId: string): Promise<Ticket[]> {
+    return Array.from(this.tickets.values()).filter((t) => t.userId === userId);
+  }
+
+  async getConfig(): Promise<BotConfig> {
+    return this.botConfig;
+  }
+
+  async updateConfig(updates: Partial<BotConfig>): Promise<void> {
+    this.botConfig = { ...this.botConfig, ...updates };
+  }
+}
+
+export const storage = new MemStorage();
+
+
+
+════════════════════════════════════════════════════════════
+FILE: server/routes.ts
+════════════════════════════════════════════════════════════
+
+import type { Express } from "express";
+import { createServer, type Server } from "node:http";
+import * as fs from "fs";
+import * as path from "path";
+
+export async function registerRoutes(app: Express): Promise<Server> {
+  app.get("/api/health", (req, res) => res.json({ status: "ok" }));
+
+  // Export bot code as downloadable file
+  app.get("/api/download-bot", (req, res) => {
+    try {
+      const botPath = path.join(process.cwd(), "server", "bot.ts");
+      const botCode = fs.readFileSync(botPath, "utf-8");
+      
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.setHeader("Content-Disposition", "attachment; filename=bot.ts");
+      res.send(botCode);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to download bot code" });
+    }
+  });
+
+  // Export storage code as downloadable file
+  app.get("/api/download-storage", (req, res) => {
+    try {
+      const storagePath = path.join(process.cwd(), "server", "storage.ts");
+      const storageCode = fs.readFileSync(storagePath, "utf-8");
+      
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.setHeader("Content-Disposition", "attachment; filename=storage.ts");
+      res.send(storageCode);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to download storage code" });
+    }
+  });
+
+  const httpServer = createServer(app);
+  return httpServer;
+}
+
+
+
+════════════════════════════════════════════════════════════
+FILE: server/index.ts
+════════════════════════════════════════════════════════════
+
+import express from "express";
+import type { Request, Response, NextFunction } from "express";
+import { registerRoutes } from "./routes";
+import { setupBot } from "./bot";
+import * as fs from "fs";
+import * as path from "path";
+
+const app = express();
+const log = console.log;
+
+declare module "http" {
+  interface IncomingMessage {
+    rawBody: unknown;
+  }
+}
+
+function setupCors(app: express.Application) {
+  app.use((req, res, next) => {
+    const origins = new Set<string>();
+
+    if (process.env.REPLIT_DEV_DOMAIN) {
+      origins.add(`https://${process.env.REPLIT_DEV_DOMAIN}`);
+    }
+
+    if (process.env.REPLIT_DOMAINS) {
+      process.env.REPLIT_DOMAINS.split(",").forEach((d) => {
+        origins.add(`https://${d.trim()}`);
+      });
+    }
+
+    const origin = req.header("origin");
+
+    // Allow localhost origins for Expo web development (any port)
+    const isLocalhost =
+      origin?.startsWith("http://localhost:") ||
+      origin?.startsWith("http://127.0.0.1:");
+
+    if (origin && (origins.has(origin) || isLocalhost)) {
+      res.header("Access-Control-Allow-Origin", origin);
+      res.header(
+        "Access-Control-Allow-Methods",
+        "GET, POST, PUT, DELETE, OPTIONS",
+      );
+      res.header("Access-Control-Allow-Headers", "Content-Type");
+      res.header("Access-Control-Allow-Credentials", "true");
+    }
+
+    if (req.method === "OPTIONS") {
+      return res.sendStatus(200);
+    }
+
+    next();
+  });
+}
+
+function setupBodyParsing(app: express.Application) {
+  app.use(
+    express.json({
+      verify: (req, _res, buf) => {
+        req.rawBody = buf;
+      },
+    }),
+  );
+
+  app.use(express.urlencoded({ extended: false }));
+}
+
+function setupRequestLogging(app: express.Application) {
+  app.use((req, res, next) => {
+    const start = Date.now();
+    const path = req.path;
+    let capturedJsonResponse: Record<string, unknown> | undefined = undefined;
+
+    const originalResJson = res.json;
+    res.json = function (bodyJson, ...args) {
+      capturedJsonResponse = bodyJson;
+      return originalResJson.apply(res, [bodyJson, ...args]);
+    };
+
+    res.on("finish", () => {
+      if (!path.startsWith("/api")) return;
+
+      const duration = Date.now() - start;
+
+      let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
+      if (capturedJsonResponse) {
+        logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
+      }
+
+      if (logLine.length > 80) {
+        logLine = logLine.slice(0, 79) + "…";
+      }
+
+      log(logLine);
+    });
+
+    next();
+  });
+}
+
+function getAppName(): string {
+  try {
+    const appJsonPath = path.resolve(process.cwd(), "app.json");
+    const appJsonContent = fs.readFileSync(appJsonPath, "utf-8");
+    const appJson = JSON.parse(appJsonContent);
+    return appJson.expo?.name || "App Landing Page";
+  } catch {
+    return "App Landing Page";
+  }
+}
+
+function serveExpoManifest(platform: string, res: Response) {
+  const manifestPath = path.resolve(
+    process.cwd(),
+    "static-build",
+    platform,
+    "manifest.json",
+  );
+
+  if (!fs.existsSync(manifestPath)) {
+    return res
+      .status(404)
+      .json({ error: `Manifest not found for platform: ${platform}` });
+  }
+
+  res.setHeader("expo-protocol-version", "1");
+  res.setHeader("expo-sfv-version", "0");
+  res.setHeader("content-type", "application/json");
+
+  const manifest = fs.readFileSync(manifestPath, "utf-8");
+  res.send(manifest);
+}
+
+function serveLandingPage({
+  req,
+  res,
+  landingPageTemplate,
+  appName,
+}: {
+  req: Request;
+  res: Response;
+  landingPageTemplate: string;
+  appName: string;
+}) {
+  const forwardedProto = req.header("x-forwarded-proto");
+  const protocol = forwardedProto || req.protocol || "https";
+  const forwardedHost = req.header("x-forwarded-host");
+  const host = forwardedHost || req.get("host");
+  const baseUrl = `${protocol}://${host}`;
+  const expsUrl = `${host}`;
+
+  log(`baseUrl`, baseUrl);
+  log(`expsUrl`, expsUrl);
+
+  const html = landingPageTemplate
+    .replace(/BASE_URL_PLACEHOLDER/g, baseUrl)
+    .replace(/EXPS_URL_PLACEHOLDER/g, expsUrl)
+    .replace(/APP_NAME_PLACEHOLDER/g, appName);
+
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.status(200).send(html);
+}
+
+function configureExpoAndLanding(app: express.Application) {
+  const templatePath = path.resolve(
+    process.cwd(),
+    "server",
+    "templates",
+    "landing-page.html",
+  );
+  const landingPageTemplate = fs.readFileSync(templatePath, "utf-8");
+  const appName = getAppName();
+
+  log("Serving static Expo files with dynamic manifest routing");
+
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.path.startsWith("/api")) {
+      return next();
+    }
+
+    if (req.path !== "/" && req.path !== "/manifest") {
+      return next();
+    }
+
+    const platform = req.header("expo-platform");
+    if (platform && (platform === "ios" || platform === "android")) {
+      return serveExpoManifest(platform, res);
+    }
+
+    if (req.path === "/") {
+      return serveLandingPage({
+        req,
+        res,
+        landingPageTemplate,
+        appName,
+      });
+    }
+
+    next();
+  });
+
+  app.use("/assets", express.static(path.resolve(process.cwd(), "assets")));
+  app.use(express.static(path.resolve(process.cwd(), "static-build")));
+
+  log("Expo routing: Checking expo-platform header on / and /manifest");
+}
+
+function setupErrorHandler(app: express.Application) {
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    const error = err as {
+      status?: number;
+      statusCode?: number;
+      message?: string;
+    };
+
+    const status = error.status || error.statusCode || 500;
+    const message = error.message || "Internal Server Error";
+
+    console.error("Internal Server Error:", err);
+
+    if (res.headersSent) {
+      return next(err);
+    }
+
+    return res.status(status).json({ message });
+  });
+}
+
+(async () => {
+  setupCors(app);
+  setupBodyParsing(app);
+  setupRequestLogging(app);
+
+  configureExpoAndLanding(app);
+
+  const server = await registerRoutes(app);
+
+  setupErrorHandler(app);
+
+  // Start Telegram Bot
+  try { setupBot(); } catch (err: any) { console.error("Failed to start bot:", err.message); }
+
+  const port = parseInt(process.env.PORT || "5000", 10);
+  server.listen(
+    {
+      port,
+      host: "0.0.0.0",
+      reusePort: true,
+    },
+    () => {
+      log(`express server serving on port ${port}`);
+    },
+  );
+})();
+
+
+
